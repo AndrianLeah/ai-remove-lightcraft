@@ -33,9 +33,10 @@ def files(for_os):
             continue
         if rel.name in ("airemove.json", "install-status.json", "desktop.ini") or rel.name.startswith("."):
             continue
-        if (p.suffix == ".vectorcraft" or (rel.parts[:3] == ("assets", "icon", "source") and p.suffix == ".png")
+        if (rel.parts[:2] == ("assets", "marketing") or p.suffix == ".vectorcraft"
+                or (rel.parts[:3] == ("assets", "icon", "source") and p.suffix == ".png")
                 or (rel.parent == Path("assets", "icon") and p.name.startswith("airemove-project") and p.suffix == ".svg")):
-            continue  # the icons' working files stay here: the packages carry their scripts and outputs
+            continue  # keep marketing and icon design files out of the installer archives
         yield p, rel
 
 

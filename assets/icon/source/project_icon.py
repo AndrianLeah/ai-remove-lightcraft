@@ -1,5 +1,5 @@
 """The icon of a photo's project (.airemove files): a sheet of paper with a folded corner and the app's tile in the
-middle, in the icon's three colours. Built from airemove.svg, so the raccoon is the same drawing.
+middle, in the icon's three colours. Built from the app SVG for the intended size.
   project_icon.py APP.svg OUT.svg [small] [face]
 small: the version for 16-32 px, a thicker outline and a bigger tile (the fine lines of the full one vanish there);
 face: the raccoon's face only in the tile."""

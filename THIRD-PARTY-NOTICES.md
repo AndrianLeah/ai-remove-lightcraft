@@ -67,8 +67,8 @@ AI Remove is not made, sponsored or endorsed by the ArtCraft team. It does not u
 
 ## The icon
 
-The icon uses the same three-colour engraving style as the Crafting Apps icons, but it is not one of their marks. It
-was made in three steps (details in `assets/icon/README.md`):
+The AI Remove icon is an original three-colour raccoon engraving. The first version, which the current artwork
+redraws, was made in three steps:
 
 1. A portrait was generated on this machine with FLUX.1 Fill [dev] (GGUF), the Turbo-Alpha LoRA and the
    [Perfect Ink Drawing (Engraving Style)](https://civitai.com/models/1717646) LoRA by deep_synth (Flux v1.0).
