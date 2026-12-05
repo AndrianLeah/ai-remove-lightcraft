@@ -11,3 +11,5 @@
 *.ico         binary
 *.icns        binary
 *.vectorcraft binary
+assets/**/*.vectorcraft filter=lfs diff=lfs merge=lfs -text
+assets/marketing/raccoon.svg filter=lfs diff=lfs merge=lfs -text
