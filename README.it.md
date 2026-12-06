@@ -356,6 +356,8 @@ apri AI Remove. Per forzarla si usa la variabile `AIREMOVE_LANG=it` oppure `AIRE
 
 - `<nome>-AIRemove.dng` (da un'immagine: `.jpg`, `.png`… come l'originale): la foto ritoccata, nella cartella
   dell'originale e impilata con lui in LightCraft o in Chromaforge (da solo: solo nella cartella).
+  - **Un RAW vero.** Il riempimento torna nello spazio lineare della fotocamera e nella griglia di colori del
+    sensore (Bayer, o Fuji X-Trans), con un rumore come quello del sensore.
   - **Con i metadati dell'originale.** L'esportazione DNG dell'app non ha EXIF, quindi AI Remove ci copia quelli
     dell'originale: tempo, diaframma, ISO, focale, obiettivo, numeri di serie, GPS, autore e copyright.
   - **Il profilo dell'obiettivo segue.** Con l'obiettivo indicato nel DNG, l'app gli trova lo stesso profilo
