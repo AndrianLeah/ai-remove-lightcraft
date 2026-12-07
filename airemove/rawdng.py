@@ -274,10 +274,13 @@ class RawDNG:
 
     def noise_model(self):
         """var(DN) = a*S + b. b from the optical black when available; a from the flattest 8x8 same-colour blocks
-        of the frame (2% variance quantile per brightness bin, corrected for the chi-square bias of that quantile)."""
+        of the frame (2% variance quantile per brightness bin, corrected for the chi-square bias of that quantile).
+        Noise grows with the signal: a bin noisier than a brighter one measured texture, not noise, and is left out.
+        On an X-T4 photo of a park (no optical black in its DNG, so b is fitted too) the 200-450 DN bin was foliage
+        and bark with no flat patch: it put b at 751 instead of ~10, and fills in the shade came out speckled."""
         y0, x0, h, w = self.frame
         top, left = self.active[:2]
-        ys, xs = [], []
+        ys, xs, ks = [], [], []
         q_bias = 61 * (1 - 2 / (9 * 61) - 2.054 * np.sqrt(2 / (9 * 61))) ** 3 / 61  # chi2(61) 2% quantile / mean
         ph, pw = self.pdim
         py, px = (y0 - top) % ph, (x0 - left) % pw
@@ -290,11 +293,17 @@ class RawDNG:
             A = np.stack([np.ones(64), gy.ravel(), gx.ravel()], 1)
             coef, *_ = np.linalg.lstsq(A, blk.T, rcond=None)
             v = (blk - (A @ coef).T).var(1) * 64 / 61
-            for lo, hi in ((20, 80), (80, 200), (200, 450), (450, 900)):
+            for k, (lo, hi) in enumerate(((20, 80), (80, 200), (200, 450), (450, 900))):
                 s = (m >= lo) & (m < hi)
                 if s.sum() > 300:
-                    xs.append(m[s].mean()); ys.append(np.quantile(v[s], 0.02) / q_bias)
-        xs, ys = np.array(xs), np.array(ys)
+                    ks.append(k); xs.append(m[s].mean()); ys.append(np.quantile(v[s], 0.02) / q_bias)
+        ks, xs, ys = np.array(ks), np.array(xs), np.array(ys)
+        keep, floor = [], np.inf  # from the brightest bin down: a bin noisier than one above it is texture
+        for k in sorted(set(ks.tolist()), reverse=True):
+            med = float(np.median(ys[ks == k]))
+            if med <= floor:
+                keep.append(k); floor = med
+        xs, ys = xs[np.isin(ks, keep)], ys[np.isin(ks, keep)]
         b = self.read_noise()
         if b is not None and len(xs) >= 2:
             a = float(np.sum(xs * (ys - b)) / np.sum(xs * xs))

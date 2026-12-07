@@ -10,7 +10,8 @@ filling a region with its own render gives back its values within the sensor noi
 fills back to clipped values; write_cfa changes only the box; noise_model is finite. For Bayer, also: render,
 render_small, preview_lum, global_gain, noise_model, fill_region and saturation equal those of rawdng.py before
 X-Trans support (git b0b2bcd), bit for bit. And: in the X-Trans pattern every pixel has all three colours within its
-5x5 neighbourhood (what demosaic needs).
+5x5 neighbourhood (what demosaic needs); with no optical black (an X-T4's DNG) and textured mid-tones, noise_model
+leaves the textured bin out and finds the sensor's noise.
 """
 import importlib.util
 import subprocess
@@ -71,19 +72,21 @@ def scene(xyz2srgb):
     return rgb
 
 
-def write_dng(path, pattern, black, xyz2srgb):
-    """The scene through a sensor with `pattern` (tile) and `black` (its own repeat size) into an uncompressed CFA DNG.
+def write_dng(path, pattern, black, xyz2srgb, rgb=None, border=(TOP, LEFT, BOTTOM, RIGHT)):
+    """The scene (or `rgb`: linear sRGB of the active area) through a sensor with `pattern` (tile) and `black` (its
+    own repeat size), `border` rows / columns around the active area, into an uncompressed CFA DNG.
     Returns the mosaic and the noise-free one."""
-    rgb = scene(xyz2srgb)
+    rgb = scene(xyz2srgb) if rgb is None else rgb
+    top, left, bottom, right = border
     ah, aw = rgb.shape[:2]
     ph, pw = pattern.shape
     cam = np.einsum("ij,hwj->hwi", np.linalg.inv(xyz2srgb @ FORWARD), rgb) * NEUTRAL
-    rows, cols = TOP + ah + BOTTOM, LEFT + aw + RIGHT
+    rows, cols = top + ah + bottom, left + aw + right
     yy, xx = np.mgrid[0:rows, 0:cols]
-    py, px = (yy - TOP) % ph, (xx - LEFT) % pw
+    py, px = (yy - top) % ph, (xx - left) % pw
     blk = np.tile(black, (ph // black.shape[0], pw // black.shape[1]))[py, px]
     ch = pattern[py, px]
-    act = (slice(TOP, TOP + ah), slice(LEFT, LEFT + aw))
+    act = (slice(top, top + ah), slice(left, left + aw))
     signal = np.zeros((rows, cols))
     signal[act] = np.clip(np.take_along_axis(cam, ch[act][..., None], axis=2)[..., 0], 0, None) * (WHITE - blk[act])
     noise = np.random.default_rng(1).normal(0, 1, (rows, cols)) * np.sqrt(NOISE[0] * signal + NOISE[1])
@@ -93,9 +96,10 @@ def write_dng(path, pattern, black, xyz2srgb):
             (50706, 1, 4, (1, 4, 0, 0), True), (50707, 1, 4, (1, 3, 0, 0), True),
             (50708, "s", 0, "AI Remove CI", True), (50710, 1, 3, (0, 1, 2), True), (50711, 3, 1, 1, True),
             (50713, 3, 2, tuple(black.shape), True), (50714, 5, black.size, rat(black), True),
-            (50717, 4, 1, WHITE, True), (50719, 4, 2, (CROP, CROP), True), (50720, 4, 2, (W, H), True),
-            (50721, 10, 9, rat(cm), True), (50728, 5, 3, rat(NEUTRAL, 1000000), True), (50778, 3, 1, 21, True),
-            (50829, 4, 4, (TOP, LEFT, TOP + ah, LEFT + aw), True), (50964, 10, 9, rat(FORWARD), True)]
+            (50717, 4, 1, WHITE, True), (50719, 4, 2, (CROP, CROP), True),
+            (50720, 4, 2, (aw - 2 * CROP, ah - 2 * CROP), True), (50721, 10, 9, rat(cm), True),
+            (50728, 5, 3, rat(NEUTRAL, 1000000), True), (50778, 3, 1, 21, True),
+            (50829, 4, 4, (top, left, top + ah, left + aw), True), (50964, 10, 9, rat(FORWARD), True)]
     tifffile.imwrite(path, cfa, photometric=32803, rowsperstrip=6, compression=None, extratags=tags, metadata=None,
                      software="AI Remove ci_xtrans.py")
     return cfa, blk + signal
@@ -176,6 +180,32 @@ def run_case(name, pattern, black, tmp, mod, old_mod):
     raw.close()
 
 
+def noise_case(tmp, mod):
+    """X-Trans with the X-T4's borders in LightCraft's DNG (13 rows, 6 columns: no optical black, so noise_model fits
+    the noise floor too), a ramp from shadows to highlights (green 30..1500 DN), textured where green is 200-450 DN
+    like foliage with no flat patch: that bin must be left out, the floor stay the sensor's."""
+    print("xtrans, no optical black, textured mid-tones:", flush=True)
+    from scipy import ndimage as ndi
+    xyz2srgb = mod.XYZD50_TO_SRGB
+    h, w = 2400, 3600  # every bin needs over 300 8x8 blocks in each of the 36 planes
+    green = (np.linalg.inv(xyz2srgb @ FORWARD) @ np.ones(3) * NEUTRAL)[1] * (WHITE - 1024)  # DN per unit of grey
+    x = np.arange(w + 2 * CROP) / (w + 2 * CROP)
+    level = 30 * 50 ** x  # green DN, log ramp: each bin a fifth of the frame or more
+    blobs = ndi.gaussian_filter(np.random.default_rng(2).normal(0, 1, (h + 2 * CROP, w + 2 * CROP)), 6)
+    tex = 1 + 0.15 * blobs / blobs.std() * ((level >= 200) & (level < 450))
+    rgb = (level / green * tex)[..., None] * np.ones(3)
+    path = tmp / "xtrans-noise.dng"
+    write_dng(path, XTRANS, np.array([[1022.0]]), xyz2srgb, rgb, border=(13, 6, 6, 6))
+    raw = mod.RawDNG(str(path))
+    try:  # closed also on a failure: Windows cannot delete the temporary folder with the DNG open
+        expect(raw.read_noise() is None, "no optical black to measure the noise floor from")
+        a, b = raw.noise_model()
+        expect(abs(a - NOISE[0]) < 0.15 and b < 3 * NOISE[1],
+               f"noise_model a={a:.2f} b={b:.1f} (made with {NOISE[0]} and {NOISE[1]}): the textured bin left out")
+    finally:
+        raw.close()
+
+
 def main():
     mod = load("rawdng_new", ROOT / "airemove" / "rawdng.py")
     src = subprocess.run(["git", "show", f"{BEFORE}:airemove/rawdng.py"], cwd=ROOT, capture_output=True, text=True)
@@ -193,6 +223,7 @@ def main():
         expect(ok, "X-Trans: every pixel has R, G and B within its 5x5 neighbourhood")
         for case in CASES:
             run_case(*case, tmp, mod, old_mod)
+        noise_case(tmp, mod)
     print("all ok")
 
 
