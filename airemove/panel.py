@@ -46,6 +46,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+import traceback
 from argparse import Namespace
 from pathlib import Path
 from tkinter import ttk
@@ -643,6 +644,15 @@ class Panel:
 
     # -------------------------------------------------------------- following the app
     def follow(self):
+        try:
+            self._follow()
+        except Exception as e:  # it never stops following: logged once per different error
+            if repr(e) != getattr(self, "_follow_error", None):
+                self._follow_error = repr(e)
+                A.log("panel follow:", traceback.format_exc())
+        self.root.after(250, self.follow)
+
+    def _follow(self):
         """With the app's window: where it was dragged to (self.offset, from the window's top-left), else docked at its
         right edge under its title bar; as tall as its content, up to the room the app's window leaves (then it
         scrolls); hidden while the app is minimized or the full window is open."""
@@ -673,7 +683,6 @@ class Panel:
         elif not t.hwnd and not getattr(self, "_placed", False):
             self.root.geometry(f"{self.width}x{max(self.root.winfo_reqheight(), 600)}")
             self._placed = True
-        self.root.after(250, self.follow)
 
     def watcher(self):
         """The app's active photo, its masks and how it is shown, every second and a half (the app has no events to
@@ -744,6 +753,14 @@ class Panel:
                 and ui_.get("right") != "crop" and ui_.get("beforeAfter", "off") == "off")
 
     def pump(self):
+        try:
+            self._pump()
+        except Exception as e:  # one event's error does not stop the panel: the next events come on the next round
+            A.log("panel:", traceback.format_exc())
+            self.status.configure(text=f"{type(e).__name__}: {e}", fg=WARN)
+        self.root.after(100, self.pump)
+
+    def _pump(self):
         while True:
             try:
                 kind, data = self.events.get_nowait()
@@ -799,7 +816,6 @@ class Panel:
         if self.job is not None:
             self.update_progress()  # the window's: the bar and "what · 42% · ~12 s"
         self.scroller.fit()  # the content's height may have changed
-        self.root.after(100, self.pump)
 
     # -------------------------------------------------------------- generating
     def generate(self):

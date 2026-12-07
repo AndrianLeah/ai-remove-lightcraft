@@ -1249,6 +1249,7 @@ class App:
     def refresh_models(self):
         """The menu shows each model by name, what it is for and what one variant takes on this PC (from the last
         runs); its list says what each one is best for (model_best), the details go under it (show_model_info)."""
+        self.__dict__.pop("_keys", None)  # the models installed may have changed (Settings: a model's folder)
         keys = self.model_keys()
         first = "rorem" if "rorem" in keys else keys[0]  # people and objects, none drawn back: the default
         cur = self.model_key() if self.model_var.get() else A.setting("model", first)
@@ -1832,14 +1833,21 @@ class App:
             return
         try:
             while True:
-                kind, data = self.events.get_nowait()
-                getattr(self, "on_" + kind)(data)
-        except queue.Empty:
-            pass
-        self.update_progress()
-        self.panel.fit()  # the side panel's content may have grown or shrunk (a description shown, a note...)
-        self.fit_status()
-        self.root.after(120, self.poll)
+                try:
+                    kind, data = self.events.get_nowait()
+                except queue.Empty:
+                    break
+                try:
+                    getattr(self, "on_" + kind)(data)
+                except Exception:  # one event's error stops neither the others nor this loop: shown, logged
+                    A.log(f"ERROR on_{kind}:", traceback.format_exc())
+                    if kind != "error":
+                        self.post("error", traceback.format_exc(limit=2))
+            self.update_progress()
+            self.panel.fit()  # the side panel's content may have grown or shrunk (a description shown, a note...)
+            self.fit_status()
+        finally:
+            self.root.after(120, self.poll)
 
     def update_progress(self):
         j = self.job

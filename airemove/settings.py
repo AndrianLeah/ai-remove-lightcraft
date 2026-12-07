@@ -746,6 +746,11 @@ class Window:
                     self.status.configure(text=ev[1], fg=self.ui.WARN)
         except queue.Empty:
             pass
+        except Exception as e:  # one event's error does not stop the window: the next events come on the next round
+            import traceback
+            traceback.print_exc()
+            self.busy.clear()
+            self.status.configure(text=f"{type(e).__name__}: {e}", fg=self.ui.WARN)
         self.top.after(150, self.pump)
 
     def close(self):
