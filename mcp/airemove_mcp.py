@@ -252,9 +252,10 @@ def _launch_installer(args, d):
             time.sleep(0.05)
     if WIN:
         cmd = d / "run-installer.cmd"
-        quoted = " ".join('"%s"' % a if (" " in a or not a) else a for a in _bootstrap_cmd(args))
+        quoted = " ".join(_cmd_arg(a) for a in _bootstrap_cmd(args))
+        home = _cmd_arg(str(d)).strip('"')
         cmd.write_text("@echo off\r\nchcp 65001 >nul\r\ntitle AI Remove - installation\r\n"
-                       f"set \"AIREMOVE_HOME={d}\"\r\n{quoted}\r\necho.\r\necho You can close this window.\r\n"
+                       f"set \"AIREMOVE_HOME={home}\"\r\n{quoted}\r\necho.\r\necho You can close this window.\r\n"
                        "timeout /t 30 >nul\r\n", encoding="utf-8")
         subprocess.Popen(["explorer.exe", str(cmd)])
     else:
@@ -263,9 +264,19 @@ def _launch_installer(args, d):
                          stderr=subprocess.DEVNULL, env=env, start_new_session=True)
 
 
+def _cmd_arg(a):
+    """An argument as the .cmd Explorer runs must hold it: in quotes unless it is plainly safe, where cmd reads & | < >
+    ^ as text; % doubled, which a batch file expands even in quotes. A quote or a line break cannot be held safely."""
+    if any(c in a for c in '"\r\n'):
+        raise ValueError(f"not allowed in an installer argument: {a!r}")
+    a = a.replace("%", "%%")
+    return a if re.fullmatch(r"[\w.,:=+/\\-]+", a) else f'"{a}"'
+
+
 def _token_file(d, token):
     if not token:
         return []
+    d.mkdir(parents=True, exist_ok=True)  # a first install: the folder is made later, by _launch_installer
     f = d / ".hf-token"
     f.write_text(token.strip(), encoding="utf-8")
     try:
@@ -574,6 +585,24 @@ PROMPTS = {
 }
 
 
+def check_args(schema, a):
+    """The input schema's enums, enforced here: a client may send any value, and some reach the installer's command
+    line."""
+    if not isinstance(a, dict):
+        raise ValueError("the arguments must be an object")
+    for k, v in a.items():
+        p = (schema.get("properties") or {}).get(k) or {}
+        bad = []
+        if "enum" in p and v not in p["enum"]:
+            bad = [v]
+        elif "enum" in (p.get("items") or {}) and isinstance(v, list):
+            bad = [x for x in v if x not in p["items"]["enum"]]
+        elif "enum" in (p.get("propertyNames") or {}) and isinstance(v, dict):
+            bad = [x for x in v if x not in p["propertyNames"]["enum"]]
+        if bad:
+            raise ValueError(f"{k}: {', '.join(map(repr, bad))} not allowed")
+
+
 def handle(msg):
     method, params = msg.get("method"), msg.get("params") or {}
     if method == "initialize":
@@ -592,7 +621,9 @@ def handle(msg):
         if tool is None:
             raise LookupError(f"unknown tool {params.get('name')}")
         try:
-            res = tool[3](params.get("arguments") or {})
+            args = params.get("arguments") or {}
+            check_args(tool[2], args)
+            res = tool[3](args)
             text = res if isinstance(res, str) else json.dumps(res, indent=1, ensure_ascii=False, default=str)
             return {"content": [{"type": "text", "text": text}], "isError": False}
         except Exception as e:

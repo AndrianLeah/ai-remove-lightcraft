@@ -402,6 +402,7 @@
   "{app}: external editor removed": "{app}: editor esterno tolto",
   "{app}: found by itself again": "{app}: di nuovo trovato in automatico",
   "{app}: its external editor is not this installation, left as it is": "{app}: il suo editor esterno non è questa installazione, lo lascio com'è",
+  "{app}: its settings file could not be changed ({error}): open {app} once, close it, then run the configuration again (install --configure-lightcraft, or the MCP tool configure_lightcraft)": "{app}: non è stato possibile modificare il suo file di impostazioni ({error}): apri {app} una volta, chiudilo, poi riesegui la configurazione (install --configure-lightcraft, o lo strumento MCP configure_lightcraft)",
   "{app}: the one installed, found by itself": "{app}: quello installato, trovato in automatico",
   "{app}: {file} (its command line is not next to it: choose it too)": "{app}: {file} (la riga di comando non è accanto: scegli anche quella)",
   "{app}: {file}, and its command line next to it": "{app}: {file}, con la riga di comando accanto",

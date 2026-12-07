@@ -427,8 +427,9 @@ def make_venv(d, flavour, reinstall=False, build=None, retry=True):
         run(pip + [re.split(r"[=<>]", p)[0] for p in PACKAGES], env=env)
     # the launcher: a real program (AI Remove.exe on Windows: no console window) that starts the app
     run(pip + [str(make_launcher_pkg(d))], env=env)
-    code, txt = run([py, "-c", "import sys, tkinter; sys.path.insert(0, r'%s'); import system; "
-                               "print('DEVICE', *system.gpu_summary())" % (d / "airemove")], check=False, quiet=True)
+    # the folder as an argument, not in the code: any character of a path (an apostrophe: D'Angelo) stays text
+    code, txt = run([py, "-c", "import sys, tkinter; sys.path.insert(0, sys.argv[1]); import system; "
+                               "print('DEVICE', *system.gpu_summary())", str(d / "airemove")], check=False, quiet=True)
     dev = next((ln for ln in txt.splitlines() if ln.startswith("DEVICE")), "")
     out.write("  " + _("check: {result}", result=dev[7:] if dev else txt[-300:]))
     if code:
@@ -948,6 +949,9 @@ def edit_ui_json(editor, remove=None, host=system.LIGHTCRAFT):
     if p.exists():
         raw = p.read_text(encoding="utf-8-sig")
         data = json.loads(raw) if raw.strip() else {}
+        st = data.get("settings", {}) if isinstance(data, dict) else None
+        if not isinstance(st, dict) or not isinstance(st.get("keymap", {}), dict):
+            raise ValueError(f"{p.name} does not hold an object of settings")
         backup = p.with_name("ui.json.before-airemove")
         if not backup.exists() and not remove:
             backup.write_text(raw, encoding="utf-8")
@@ -1075,7 +1079,13 @@ def configure_lightcraft(d, cfg, editor, yes=False, host=system.LIGHTCRAFT):
         cfg[host.key] = "pending"
         return "pending", _("{app} is open: close it, then run the configuration again "
                             "(install --configure-lightcraft, or the MCP tool configure_lightcraft)", app=host.name)
-    edit_ui_json(editor, host=host)
+    try:
+        edit_ui_json(editor, host=host)
+    except (OSError, ValueError) as e:  # the rest of the install goes on, and airemove.json keeps what was set
+        cfg[host.key] = "pending"
+        return "pending", _("{app}: its settings file could not be changed ({error}): open {app} once, close it, then "
+                            "run the configuration again (install --configure-lightcraft, or the MCP tool "
+                            "configure_lightcraft)", app=host.name, error=e)
     cfg[host.key] = "done"
     return "done", _("settings written to {file}", file=ui_json(host))
 

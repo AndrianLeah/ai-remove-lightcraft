@@ -2765,7 +2765,12 @@ class Session:
             nid = self.dng_id
             log("saved next to the original (opened on its own: not imported into an app)")
         else:
-            nid = self._to_lightcraft(out, update, [r.mask_name for r in rs if r.mask_name])
+            try:
+                nid = self._to_lightcraft(out, update, [r.mask_name for r in rs if r.mask_name])
+            except BaseException:  # the file is written: still the photo's result, rewritten and imported next save
+                self.dng_path = out
+                self.save_project()
+                raise
         self.dng_path, self.dng_id = out, nid
         self.save_project()
         measured("save", time.time() - t0)

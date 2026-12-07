@@ -684,18 +684,24 @@ class FLUX:
         d.mkdir(parents=True, exist_ok=True)
         name = hashlib.sha1(prompt.encode("utf-8")).hexdigest()[:16] + ("" if tokens == 256 else f"-{tokens}")
         f = d / (name + ".pt")
-        if not f.exists():
-            from diffusers import FluxFillPipeline
-            log("FLUX: encoding the prompt on the processor (once per prompt)…")
-            enc = FluxFillPipeline.from_pretrained(self.repo, transformer=None, vae=None, torch_dtype=torch.bfloat16)
-            with torch.no_grad():
-                pe, pooled, _ = enc.encode_prompt(prompt=prompt, prompt_2=prompt, device="cpu",
-                                                  max_sequence_length=tokens)
-            torch.save({"prompt": prompt, "prompt_embeds": pe, "pooled": pooled}, f)
-            del enc
-            import gc
-            gc.collect()
-        return torch.load(f)
+        if f.exists():
+            try:
+                return torch.load(f)
+            except Exception as e:  # cut short (a run stopped while an older version wrote it): encoded again
+                log(f"FLUX: {f.name} unreadable ({type(e).__name__}), encoding the prompt again")
+                f.unlink(missing_ok=True)
+        from diffusers import FluxFillPipeline
+        log("FLUX: encoding the prompt on the processor (once per prompt)…")
+        enc = FluxFillPipeline.from_pretrained(self.repo, transformer=None, vae=None, torch_dtype=torch.bfloat16)
+        with torch.no_grad():
+            pe, pooled, _ = enc.encode_prompt(prompt=prompt, prompt_2=prompt, device="cpu", max_sequence_length=tokens)
+        tmp = f.with_name(f"{f.stem}.{os.getpid()}.tmp")  # whole or not there: a stopped run leaves no half file
+        torch.save({"prompt": prompt, "prompt_embeds": pe, "pooled": pooled}, tmp)
+        os.replace(tmp, f)
+        del enc
+        import gc
+        gc.collect()
+        return {"prompt": prompt, "prompt_embeds": pe, "pooled": pooled}
 
     # -------------------------------------------------------------- OSOR on the same transformer
     def osor_loaded(self):
