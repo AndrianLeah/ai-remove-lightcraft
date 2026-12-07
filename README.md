@@ -168,8 +168,8 @@ Save is not affected. The first time the panel reads a photo, the photo's crop d
 - **Shadows and reflections.** "Include the shadow" adds the selected objects' shadows to the selection, so every
   model removes them: SAM 3 finds the shadows that touch them (a long shadow at a low sun), and OSOR, if installed,
   what goes with each object (its shadow, its reflection), part by part.
-- **Writes a real RAW.** The fill is converted back into the camera's linear space and re-mosaicked into the Bayer data
-  with matching sensor noise, so the DNG develops like the original.
+- **Writes a real RAW.** The fill is converted back into the camera's linear space and re-mosaicked into the sensor's colour
+  pattern (Bayer, or Fuji X-Trans) with matching sensor noise, so the DNG develops like the original.
   - **With the original's metadata.** The app's DNG export carries no EXIF, so AI Remove copies the original's into
     the DNG: exposure, aperture, ISO, focal length, lens, serial numbers, GPS, artist and copyright.
   - **The lens profile follows.** With the lens named in the DNG, the app finds the same lens profile for it as for

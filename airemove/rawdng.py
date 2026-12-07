@@ -2,8 +2,8 @@
 exactly invertible transform (clipped highlights white, as LightCraft shows them), put filled pixels back into the
 mosaic with sensor-like noise (clipped again where they reach that white), write a new DNG.
 
-Only uncompressed, strip-based CFA DNGs with a 2x2 pattern (what LightCraft writes with
-dngCompression=uncompressed) are supported.
+Only uncompressed, strip-based CFA DNGs with a 2x2 (Bayer) or 6x6 (Fuji X-Trans) pattern (what LightCraft writes
+with dngCompression=uncompressed) are supported.
 """
 import shutil
 import numpy as np
@@ -36,8 +36,19 @@ class RawDNG:
         self.cfa = p.asarray()
         bl = tg[50714].value
         self.black = _rat(bl if isinstance(bl, (tuple, list)) else (bl,))
-        dim = tg[50713].value if 50713 in tg else (1, 1)
-        self.black = (np.resize(self.black, (2, 2)) if tuple(dim) != (2, 2) else self.black.reshape(2, 2))
+        pd = tg[33421].value if 33421 in tg else (2, 2)  # CFARepeatPatternDim: 2x2 Bayer, 6x6 X-Trans
+        self.pdim = (int(pd[0]), int(pd[1]))
+        if self.pdim not in ((2, 2), (6, 6)):
+            raise ValueError(f"unsupported CFA pattern size {self.pdim}")
+        self.bin = 2 if self.pdim == (2, 2) else 3  # render_small's block side: every colour in every block
+        self.nb = 3 if self.pdim == (2, 2) else 5  # the neighbourhood demosaic reads (every colour within it)
+        dim = tuple(tg[50713].value) if 50713 in tg else (1, 1)
+        if dim == self.pdim:
+            self.black = self.black.reshape(self.pdim)
+        elif self.black.size == dim[0] * dim[1] and all(p % d == 0 for p, d in zip(self.pdim, dim)):
+            self.black = np.tile(self.black.reshape(dim), (self.pdim[0] // dim[0], self.pdim[1] // dim[1]))
+        else:
+            self.black = np.resize(self.black, self.pdim)
         wl = tg[50717].value
         self.white = float(wl[0] if isinstance(wl, (tuple, list)) else wl)
         self.neutral = _rat(tg[50728].value)
@@ -51,7 +62,7 @@ class RawDNG:
         self.frame = (top + int(o[1]), left + int(o[0]), int(s[1]), int(s[0]))
         pat = tg[33422].value  # tifffile may give a tuple or raw bytes
         pat = list(pat) if isinstance(pat, (bytes, bytearray)) else pat
-        self.pattern = np.array(pat, int).reshape(2, 2)  # 0 R, 1 G, 2 B; origin = active area corner
+        self.pattern = np.array(pat, int).reshape(self.pdim)  # 0 R, 1 G, 2 B; origin = active area corner
         self.orientation = int(tg[274].value) if 274 in tg else 1
 
     # ---------------------------------------------------------------- colour
@@ -75,7 +86,7 @@ class RawDNG:
 
     def _phase(self, yy, xx):
         top, left = self.active[:2]
-        return (yy - top) % 2, (xx - left) % 2
+        return (yy - top) % self.pdim[0], (xx - left) % self.pdim[1]
 
     def _layout(self, y0, y1, x0, x1):
         """Per pixel of a region: its CFA phase (row, column) and colour channel."""
@@ -91,7 +102,8 @@ class RawDNG:
         hot = (ch == first) & (reg >= blk + CLIP_AT * (self.white - blk))
         if not hot.any():
             return hot
-        return swv(np.pad(hot, 1), (3, 3)).any(axis=(-1, -2))  # the 3x3 neighbourhood demosaic reads
+        n = self.nb  # the neighbourhood demosaic reads: 3x3, X-Trans 5x5
+        return swv(np.pad(hot, n // 2), (n, n)).any(axis=(-1, -2))
 
     def saturation(self):
         """The sensor's clipped value per CFA phase: the frame's largest value where that reaches the clip level (it
@@ -99,11 +111,12 @@ class RawDNG:
         if getattr(self, "_sat", None) is None:
             y0, x0, h, w = self.frame
             py0, px0 = self._phase(y0, x0)
-            sat = np.full((2, 2), self.white)
-            for i in (0, 1):
-                for j in (0, 1):
-                    p, q = (py0 + i) % 2, (px0 + j) % 2
-                    m = float(self.cfa[y0 + i:y0 + h:2, x0 + j:x0 + w:2].max())
+            ph, pw = self.pdim
+            sat = np.full(self.pdim, self.white)
+            for i in range(ph):
+                for j in range(pw):
+                    p, q = (py0 + i) % ph, (px0 + j) % pw
+                    m = float(self.cfa[y0 + i:y0 + h:ph, x0 + j:x0 + w:pw].max())
                     if m >= self.black[p, q] + CLIP_AT * (self.white - self.black[p, q]):
                         sat[p, q] = m
             self._sat = sat
@@ -111,13 +124,15 @@ class RawDNG:
 
     # ---------------------------------------------------------------- preview for orientation matching
     def preview_lum(self):
-        """Luminance of the visible frame at half resolution (2x2 CFA binning), sensor orientation."""
+        """Luminance of the visible frame at 1/bin resolution (bin x bin CFA binning: 2 on Bayer, 3 on X-Trans),
+        sensor orientation."""
         y0, x0, h, w = self.frame
-        a = self.cfa[y0:y0 + h - h % 2, x0:x0 + w - w % 2].astype(np.float64)
+        b, (ph, pw) = self.bin, self.pdim
+        a = self.cfa[y0:y0 + h - h % b, x0:x0 + w - w % b].astype(np.float64)
         py0, px0 = self._phase(y0, x0)
         blk = np.roll(np.roll(self.black, -py0, 0), -px0, 1)
-        a = a - np.tile(blk, (a.shape[0] // 2, a.shape[1] // 2))
-        return np.clip(a.reshape(a.shape[0] // 2, 2, a.shape[1] // 2, 2).mean(axis=(1, 3)), 0, None)
+        a = a - np.tile(blk, (-(-a.shape[0] // ph), -(-a.shape[1] // pw)))[:a.shape[0], :a.shape[1]]
+        return np.clip(a.reshape(a.shape[0] // b, b, a.shape[1] // b, b).mean(axis=(1, 3)), 0, None)
 
     # ---------------------------------------------------------------- region render
     def demosaic(self, y0, y1, x0, x1, cfa=None):
@@ -126,8 +141,9 @@ class RawDNG:
         blk = self.black[py, px]
         v = np.clip((reg - blk) / (self.white - blk), 0, None)
         out = np.zeros(reg.shape + (3,))
-        k = np.array([[1, 2, 1], [2, 4, 2], [1, 2, 1]], float)
-        for c in range(3):  # bilinear: each colour's weighted mean of its 3x3 neighbours ("mirror" = np.pad's reflect)
+        k = np.array([1, 2, 1] if self.nb == 3 else [1, 2, 3, 2, 1], float)  # X-Trans: red and blue need 5x5
+        k = np.outer(k, k)
+        for c in range(3):  # bilinear: each colour's weighted mean of its neighbours ("mirror" = np.pad's reflect)
             on = ch == c
             num = ndi.correlate(np.where(on, v, 0.0), k, mode="mirror")
             den = ndi.correlate(on.astype(float), k, mode="mirror")
@@ -178,27 +194,33 @@ class RawDNG:
         return float(np.clip(gain, 0.5, 64))
 
     def render_small(self, box, gain=None, cfa=None):
-        """A region as render's, in linear light (before its sRGB curve; float32) and at half its size: each 2x2
-        quad of the sensor one pixel, no demosaicing — a whole photo in ~0.5 s, not 4. For a preview smaller still
-        (the window's). Clipped highlights neutral as render's; gain as render's (None: from the region)."""
+        """A region as render's, in linear light (before its sRGB curve; float32) and at 1/bin of its size: each
+        bin x bin block of the sensor (2x2 Bayer quad, 3x3 X-Trans block, from the pattern's origin) one pixel, no
+        demosaicing — a whole photo in ~0.5 s, not 4. For a preview smaller still (the window's). Clipped highlights
+        neutral as render's; gain as render's (None: from the region)."""
         y0, y1, x0, x1 = box
+        b, (ph, pw) = self.bin, self.pdim
         py, px = self._phase(y0, x0)
-        y0, x0 = y0 + py, x0 + px  # quads from the pattern's origin
-        h, w = (y1 - y0) // 2 * 2, (x1 - x0) // 2 * 2
+        y0, x0 = y0 + -py % b, x0 + -px % b  # blocks from the pattern's origin (X-Trans: from a 3x3 quadrant's)
+        py, px = self._phase(y0, x0)
+        h, w = (y1 - y0) // b * b, (x1 - x0) // b * b
         a = (self.cfa if cfa is None else cfa)[y0:y0 + h, x0:x0 + w]
         first = int(np.argmax(self.white_cap()[0]))
-        rgb = np.zeros((h // 2, w // 2, 3), np.float32)
+        rgb = np.zeros((h // b, w // b, 3), np.float32)
         hot = np.zeros(rgb.shape[:2], bool)
-        n = np.zeros(3, np.float32)
-        for i in (0, 1):
-            for j in (0, 1):
-                c, blk = self.pattern[i, j], self.black[i, j]
-                v = a[i::2, j::2].astype(np.float32)
-                rgb[..., c] += np.clip((v - blk) / (self.white - blk), 0, None)
-                n[c] += 1
+        S, T = ph // b, pw // b  # block rows/columns per pattern tile: their phase alternates (X-Trans: 0, 3, 0, 3...)
+        n = np.zeros((S, T, 3), np.float32)
+        for ki, kj in np.ndindex(S, T):
+            for i, j in np.ndindex(b, b):
+                p, q = (py + b * ki + i) % ph, (px + b * kj + j) % pw
+                c, blk = self.pattern[p, q], self.black[p, q]
+                v = a[b * ki + i::ph, b * kj + j::pw].astype(np.float32)
+                rgb[ki::S, kj::T, c] += np.clip((v - blk) / (self.white - blk), 0, None)
+                n[ki, kj, c] += 1
                 if c == first:
-                    hot |= v >= blk + CLIP_AT * (self.white - blk)
-        rgb /= np.maximum(n, 1)
+                    hot[ki::S, kj::T] |= v >= blk + CLIP_AT * (self.white - blk)
+        for ki, kj in np.ndindex(S, T):
+            rgb[ki::S, kj::T] /= np.maximum(n[ki, kj], 1)
         if hot.any():
             cap = self.white_cap()[0].astype(np.float32)
             v = rgb[hot]
@@ -209,19 +231,22 @@ class RawDNG:
         return lin * np.float32(gain), gain
 
     def global_gain(self):
-        """One render gain for the whole photo (median of a sparse sample of 2x2 CFA quads -> sRGB luminance)."""
+        """One render gain for the whole photo (median of a sparse sample of bin x bin CFA blocks -> sRGB luminance)."""
         y0, x0, h, w = self.frame
         top, left = self.active[:2]
-        y0 += (y0 - top) % 2
-        x0 += (x0 - left) % 2
-        a = self.cfa[y0:y0 + h - 2:16, x0:x0 + w - 2:16].astype(np.float64)
-        q = [self.cfa[y0 + i:y0 + h - 2 + i:16, x0 + j:x0 + w - 2 + j:16].astype(np.float64) for i in (0, 1) for j in (0, 1)]
-        ph = [(i, j) for i in (0, 1) for j in (0, 1)]
+        b, (pdh, pdw) = self.bin, self.pdim
+        y0 += -(y0 - top) % b
+        x0 += -(x0 - left) % b
+        st = 8 * b  # a multiple of the pattern size: every sampled block has the same phase
+        py, px = (y0 - top) % pdh, (x0 - left) % pdw
+        a = self.cfa[y0:y0 + h - b:st, x0:x0 + w - b:st].astype(np.float64)
+        q = [self.cfa[y0 + i:y0 + h - b + i:st, x0 + j:x0 + w - b + j:st].astype(np.float64) for i in range(b) for j in range(b)]
+        ph = [(i, j) for i in range(b) for j in range(b)]
         rgb = np.zeros(a.shape + (3,))
         cnt = np.zeros(3)
         for (i, j), v in zip(ph, q):
-            c = self.pattern[i, j]
-            blk = self.black[i, j]
+            c = self.pattern[(py + i) % pdh, (px + j) % pdw]
+            blk = self.black[(py + i) % pdh, (px + j) % pdw]
             rgb[..., c] += np.clip((v - blk) / (self.white - blk), 0, None)
             cnt[c] += 1
         rgb /= np.maximum(cnt, 1)
@@ -239,9 +264,9 @@ class RawDNG:
             regs.append(self.cfa[4:top - 8, left:right])
         vals = []
         for r in regs:
-            for i in (0, 1):
-                for j in (0, 1):
-                    p = r[i::2, j::2].astype(np.float64)
+            for i in range(self.pdim[0]):
+                for j in range(self.pdim[1]):
+                    p = r[i::self.pdim[0], j::self.pdim[1]].astype(np.float64)
                     med = np.median(p)
                     if abs(med - self.black.mean()) < 0.02 * (self.white - self.black.mean()):
                         vals.append((1.4826 * np.median(np.abs(p - med))) ** 2)
@@ -249,14 +274,18 @@ class RawDNG:
 
     def noise_model(self):
         """var(DN) = a*S + b. b from the optical black when available; a from the flattest 8x8 same-colour blocks
-        of the frame (2% variance quantile per brightness bin, corrected for the chi-square bias of that quantile)."""
+        of the frame (2% variance quantile per brightness bin, corrected for the chi-square bias of that quantile).
+        Noise grows with the signal: a bin noisier than a brighter one measured texture, not noise, and is left out.
+        On an X-T4 photo of a park (no optical black in its DNG, so b is fitted too) the 200-450 DN bin was foliage
+        and bark with no flat patch: it put b at 751 instead of ~10, and fills in the shade came out speckled."""
         y0, x0, h, w = self.frame
         top, left = self.active[:2]
-        ys, xs = [], []
+        ys, xs, ks = [], [], []
         q_bias = 61 * (1 - 2 / (9 * 61) - 2.054 * np.sqrt(2 / (9 * 61))) ** 3 / 61  # chi2(61) 2% quantile / mean
-        py, px = (y0 - top) % 2, (x0 - left) % 2
-        for i, j in ((0, 0), (0, 1), (1, 0), (1, 1)):
-            pl = self.cfa[y0 + i:y0 + h:2, x0 + j:x0 + w:2].astype(np.float64) - self.black[(py + i) % 2, (px + j) % 2]
+        ph, pw = self.pdim
+        py, px = (y0 - top) % ph, (x0 - left) % pw
+        for i, j in np.ndindex(ph, pw):  # X-Trans: 36 planes of a 6th of the pixels per side, 8x8 blocks still
+            pl = self.cfa[y0 + i:y0 + h:ph, x0 + j:x0 + w:pw].astype(np.float64) - self.black[(py + i) % ph, (px + j) % pw]
             H, W = (pl.shape[0] // 8) * 8, (pl.shape[1] // 8) * 8
             blk = pl[:H, :W].reshape(H // 8, 8, W // 8, 8).transpose(0, 2, 1, 3).reshape(-1, 64)
             m = blk.mean(1)
@@ -264,11 +293,17 @@ class RawDNG:
             A = np.stack([np.ones(64), gy.ravel(), gx.ravel()], 1)
             coef, *_ = np.linalg.lstsq(A, blk.T, rcond=None)
             v = (blk - (A @ coef).T).var(1) * 64 / 61
-            for lo, hi in ((20, 80), (80, 200), (200, 450), (450, 900)):
+            for k, (lo, hi) in enumerate(((20, 80), (80, 200), (200, 450), (450, 900))):
                 s = (m >= lo) & (m < hi)
                 if s.sum() > 300:
-                    xs.append(m[s].mean()); ys.append(np.quantile(v[s], 0.02) / q_bias)
-        xs, ys = np.array(xs), np.array(ys)
+                    ks.append(k); xs.append(m[s].mean()); ys.append(np.quantile(v[s], 0.02) / q_bias)
+        ks, xs, ys = np.array(ks), np.array(xs), np.array(ys)
+        keep, floor = [], np.inf  # from the brightest bin down: a bin noisier than one above it is texture
+        for k in sorted(set(ks.tolist()), reverse=True):
+            med = float(np.median(ys[ks == k]))
+            if med <= floor:
+                keep.append(k); floor = med
+        xs, ys = xs[np.isin(ks, keep)], ys[np.isin(ks, keep)]
         b = self.read_noise()
         if b is not None and len(xs) >= 2:
             a = float(np.sum(xs * (ys - b)) / np.sum(xs * xs))
@@ -346,8 +381,8 @@ class RawDNG:
         if sel.sum() < 16:
             sel = hot
         out = np.empty_like(old)
-        for i in (0, 1):
-            for j in (0, 1):
+        for i in range(self.pdim[0]):
+            for j in range(self.pdim[1]):
                 ph = (py == i) & (px == j)
                 v = old[ph & sel]
                 out[ph] = np.median(v) if v.size else self.saturation()[i, j]

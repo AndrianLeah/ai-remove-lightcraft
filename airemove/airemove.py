@@ -70,7 +70,7 @@ from i18n import _  # noqa: E402
 
 SHORTCUT = "Cmd+Shift+X" if system.system() == "macos" else "Ctrl+Shift+X"
 MASK_PREFIXES = ("rimuovi", "remove")
-# raw files a photo opened on its own can be (what LightCraft reads; X-Trans RAF and linear DNGs fail later, clearly)
+# raw files a photo opened on its own can be (what LightCraft reads; Bayer and X-Trans RAF work, linear DNGs fail later, clearly)
 RAW_EXTS = (".dng", ".cr2", ".cr3", ".crw", ".nef", ".nrw", ".arw", ".srf", ".sr2", ".raf", ".orf", ".rw2", ".rwl",
             ".pef", ".srw", ".3fr", ".fff", ".iiq", ".erf", ".mef", ".mos", ".kdc", ".dcr", ".x3f", ".raw")
 PHOTO_EXTS = RAW_EXTS + imagefile.EXTS  # and ordinary pictures: JPEG, PNG, TIFF, WebP, HEIC, AVIF (imagefile.py)
@@ -950,9 +950,9 @@ def open_source(path):
             raise Fail(_("{file} could not be read:\n{error}", file=Path(path).name, error=e)) from e
     try:
         return RawDNG(path)
-    except (ValueError, KeyError, IndexError) as e:  # a 6x6 X-Trans pattern, a linear (demosaiced) DNG...
-        raise Fail(_("AI Remove cannot work on this camera's RAW yet: it needs a sensor with a 2x2 colour "
-                     "pattern (Fuji X-Trans and already demosaiced DNGs are not supported).")) from e
+    except (ValueError, KeyError, IndexError) as e:  # a linear (demosaiced) DNG, another pattern size...
+        raise Fail(_("AI Remove cannot work on this RAW: it needs a sensor with a 2x2 (Bayer) or 6x6 (Fuji "
+                     "X-Trans) colour pattern. Already demosaiced (linear) DNGs are not supported.")) from e
 
 
 def selected_file(lc, paths):
@@ -1116,6 +1116,11 @@ def reopen(path):
     subprocess.Popen([str(exe), str(Path(__file__).resolve()), str(path)], close_fds=True, **flags)
 
 
+def pattern_size(raw):
+    """The side of the raw's colour-pattern tile: 2 (Bayer; also a picture's, which has none), 6 (Fuji X-Trans)."""
+    return getattr(raw, "pdim", (2, 2))[0]
+
+
 def plan_region(raw, mask_e, lum_e, t=None, margin=1.35, square=True, box=None):
     """The sensor area around mask_e (side = margin x the object's extent) and the object's hole in it: a square, at
     most the photo's short side. square=False: an object longer than that (a pole as tall as a portrait photo, from
@@ -1133,16 +1138,17 @@ def plan_region(raw, mask_e, lum_e, t=None, margin=1.35, square=True, box=None):
     by0, by1, bx0, bx1 = ys.min() - g, ys.max() + g, xs.min() - g, xs.max() + g
     side = int(max(by1 - by0, bx1 - bx0) * margin)
     side = int(np.clip(max(side, 384), 0, min(h, w)))
-    side -= side % 2
+    q = pattern_size(raw)  # the area sits on the colour pattern's tile (2: Bayer, 6: X-Trans)
+    side -= side % q
     H = W = side
     if not square:  # longer than the square can be: as long as it needs (and the photo allows) along that axis
         if by1 - by0 > side:
-            H = int(np.clip((by1 - by0) * margin, side, h)) // 2 * 2
+            H = int(np.clip((by1 - by0) * margin, side, h)) // q * q
         if bx1 - bx0 > side:
-            W = int(np.clip((bx1 - bx0) * margin, side, w)) // 2 * 2
+            W = int(np.clip((bx1 - bx0) * margin, side, w)) // q * q
     cy, cx = (by0 + by1) // 2, (bx0 + bx1) // 2
     ry0 = int(np.clip(cy - H // 2, 0, h - H)); rx0 = int(np.clip(cx - W // 2, 0, w - W))
-    ry0 -= ry0 % 2; rx0 -= rx0 % 2
+    ry0 -= ry0 % q; rx0 -= rx0 % q
     if box is not None:
         ry0, rx0, H, W = box[0] - y0, box[2] - x0, box[1] - box[0], box[3] - box[2]
     reg_mask = grow(sensor[ry0:ry0 + H, rx0:rx0 + W], g)
@@ -1739,16 +1745,17 @@ class Session:
             side = src.shape[0]
             if side < ys.max() - ys.min() or side < xs.max() - xs.min():
                 continue
-            pad = 16
-            by0 = int(np.clip(cy - side // 2 - pad, y0, y0 + h - side - 2 * pad)) // 2 * 2
-            bx0 = int(np.clip(cx - side // 2 - pad, x0, x0 + w - side - 2 * pad)) // 2 * 2
+            q = pattern_size(self.raw)
+            pad = 8 * q  # a multiple of q: the search steps by q and must hit offset `pad`
+            by0 = int(np.clip(cy - side // 2 - pad, y0, y0 + h - side - 2 * pad)) // q * q
+            bx0 = int(np.clip(cx - side // 2 - pad, x0, x0 + w - side - 2 * pad)) // q * q
             big, _ = self.raw.render((by0, by0 + side + 2 * pad, bx0, bx0 + side + 2 * pad), self.gain)
             big = (big * 255).round().astype(np.int16)
             area = np.asarray(Image.open(maskp).convert("L")) > 127
             keep = ~ndi.binary_dilation(area, iterations=6)
             best = None
-            for dy in range(0, 2 * pad + 1, 2):
-                for dx in range(0, 2 * pad + 1, 2):
+            for dy in range(0, 2 * pad + 1, q):
+                for dx in range(0, 2 * pad + 1, q):
                     pt = big[dy:dy + side:6, dx:dx + side:6]
                     k = keep[::6, ::6]
                     mad = float(np.abs(pt - src[::6, ::6])[k].mean())

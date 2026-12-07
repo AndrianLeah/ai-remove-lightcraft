@@ -29,7 +29,7 @@
   "access denied: {what}, then run the installation again with the token": "accesso negato: {what}, poi rilancia l'installazione con il token",
   "AI models": "Modelli AI",
   "AI Remove (this installation)": "AI Remove (questa installazione)",
-  "AI Remove cannot work on this camera's RAW yet: it needs a sensor with a 2x2 colour pattern (Fuji X-Trans and already demosaiced DNGs are not supported).": "AI Remove non lavora ancora sui RAW di questa fotocamera: serve un sensore con una griglia di colori 2x2 (Fuji X-Trans e DNG già demosaicizzati non sono supportati).",
+  "AI Remove cannot work on this RAW: it needs a sensor with a 2x2 (Bayer) or 6x6 (Fuji X-Trans) colour pattern. Already demosaiced (linear) DNGs are not supported.": "AI Remove non può lavorare su questo RAW: serve un sensore con una griglia di colori 2x2 (Bayer) o 6x6 (Fuji X-Trans). I DNG già demosaicizzati (lineari) non sono supportati.",
   "AI Remove for LightCraft and Chromaforge {version} — installation ({os})": "AI Remove per LightCraft e Chromaforge {version} — installazione ({os})",
   "AI Remove for LightCraft and Chromaforge: removes objects from photos": "AI Remove per LightCraft e Chromaforge: rimuove oggetti dalle foto",
   "AI Remove on GitHub: the code, the releases and where to report a problem": "AI Remove su GitHub: il codice, le versioni e dove segnalare un problema",
