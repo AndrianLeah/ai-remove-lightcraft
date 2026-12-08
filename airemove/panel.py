@@ -49,7 +49,7 @@ import tkinter as tk
 import traceback
 from argparse import Namespace
 from pathlib import Path
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 import numpy as np
 from PIL import Image, ImageTk
@@ -211,6 +211,7 @@ class Panel:
             r.overrideredirect(True)  # docked: its own header, no frame
         self.build()
         self.bind_keys()
+        r.protocol("WM_DELETE_WINDOW", self.close)  # the title bar's X (not docked), Alt+F4: as its own x
         r.update_idletasks()
         if self.tether.hwnd:
             self.tether.own(self.root_hwnd())
@@ -1532,7 +1533,16 @@ class Panel:
             self.root.focus_force()
         A.log("panel: brought forward by a second launch")
 
-    def close(self):
+    def unsaved(self):
+        """The photos' Sessions with chosen variants no Save has written yet: they are in memory only."""
+        return [s for s in dict.fromkeys(self.sessions.values())
+                if any(self.saved.get(s, {}).get(r) != (r.chosen, r.strength) for r in self.chosen_removals(s))]
+
+    def close(self, ask=True):
+        question = _("Close the panel? The variants not saved to {app} are lost: \"Save to {app}\" keeps them, in the "
+                     "photo and in its project.", app=self.host.name)
+        if ask and self.unsaved() and not messagebox.askyesno("AI Remove", question, icon="warning", parent=self.root):
+            return
         self.closing = True
         try:
             f = A.panel_link(self.host)
@@ -1677,7 +1687,7 @@ class Panel:
             self.pshot(int(arg or 0))
         elif kind == "quit":
             A.log("panel TEST end")
-            self.close()
+            self.close(ask=False)
             return
         self.root.after(delay, lambda: self.test(steps[1:]))
 

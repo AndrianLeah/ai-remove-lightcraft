@@ -165,8 +165,10 @@ def _free_vram_gib():
 
 
 def _out_of_memory(e):
-    """True for the GPU out of memory (torch.OutOfMemoryError; a RuntimeError saying so on other backends)."""
-    import torch
+    """True for the GPU out of memory (torch.OutOfMemoryError; a RuntimeError saying so on other backends: ROCm's
+    "HIP out of memory")."""
+    import sys
+    torch = sys.modules.get("torch")  # not imported yet: nothing has run on the card
     return isinstance(e, getattr(torch, "OutOfMemoryError", ())) or "out of memory" in str(e).lower()
 
 

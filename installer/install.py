@@ -17,7 +17,7 @@ install folder. Standard library only. What it does, in order (each step can be 
   7. checks the result (airemove --check)
 
   install.py [--dir DIR] [--models lama,sam3,rorem,flux,osor,qwen | recommended | none]
-             [--yes] [--model-dir MODEL=FOLDER ...] [--hf-token TOKEN] [--torch auto|cuda|rocm|rocm-win|xpu|mps|cpu]
+             [--yes] [--model-dir MODEL=FOLDER ...] [--hf-token-file FILE] [--torch auto|cuda|rocm|rocm-win|xpu|mps|cpu]
              [--models-from DIR] [--apps lightcraft|chromaforge|both|none] [--port 7980] [--no-lightcraft]
   install.py --configure-lightcraft [--apps …] [--dir DIR]   only step 6 (e.g. after closing the app, or installing
                                                              Chromaforge); asks which apps unless --apps / --yes
@@ -190,6 +190,32 @@ def run(cmd, env=None, check=True, quiet=False, cwd=None):
         raise Stop(_("the command failed ({code}): {command} …", code=code, command=" ".join(str(c) for c in cmd[:4]))
                    + "\n" + "\n".join(lines[-15:]))
     return code, "\n".join(lines)
+
+
+def pin_missing(text):
+    """Whether pip or uv failed because a pinned version does not exist for this system (Python, OS, processor), not
+    for the network or the disk."""
+    t = text.lower()
+    return any(s in t for s in ("no solution found", "no version of", "no matching distribution",
+                                "could not find a version", "not found in the package registry"))
+
+
+def pinned(cmd, newest, env, missing):
+    """cmd installs pinned versions. Only when this system has no such version are the newest installed instead
+    (newest, the note `missing` said first). A failure of another kind (a network blip, a full disk) is tried once
+    more, then stops the install: never the newest in silence."""
+    for attempt in (1, 2):
+        code, txt = run(cmd, env=env, check=False)
+        if not code:
+            return
+        if pin_missing(txt):
+            out.write("  " + missing)
+            run(newest, env=env)
+            return
+        if attempt == 1:
+            out.write("  " + _("the download failed: trying again"))
+    raise Stop(_("the command failed ({code}): {command} …", code=code, command=" ".join(str(c) for c in cmd[:4]))
+               + "\n" + "\n".join(txt.splitlines()[-15:]))
 
 
 def output(cmd, timeout=30):
@@ -416,15 +442,11 @@ def make_venv(d, flavour, reinstall=False, build=None, retry=True):
             # it: PyTorch's index must be the extra one, else PyPI's torch wins (CUDA on Linux, processor-only on
             # Windows) whatever the build asked for
             idx = ["--extra-index-url", index] if index else []
-            code, __ = run(pip + replace + idx + [f"torch=={TORCH}", f"torchvision=={TORCHVISION}"], env=env,
-                           check=False)
-            if code:
-                out.write("  " + _("the pinned version is not available here: trying the newest"))
-                run(pip + replace + idx + ["torch", "torchvision"], env=env)
-    code, __ = run(pip + PACKAGES, env=env, check=False)
-    if code:
-        out.write("  " + _("some pinned versions are missing for this system: installing the newest"))
-        run(pip + [re.split(r"[=<>]", p)[0] for p in PACKAGES], env=env)
+            pinned(pip + replace + idx + [f"torch=={TORCH}", f"torchvision=={TORCHVISION}"],
+                   pip + replace + idx + ["torch", "torchvision"], env,
+                   _("the pinned version is not available here: trying the newest"))
+    pinned(pip + PACKAGES, pip + [re.split(r"[=<>]", p)[0] for p in PACKAGES], env,
+           _("some pinned versions are missing for this system: installing the newest"))
     # the launcher: a real program (AI Remove.exe on Windows: no console window) that starts the app
     run(pip + [str(make_launcher_pkg(d))], env=env)
     # the folder as an argument, not in the code: any character of a path (an apostrophe: D'Angelo) stays text
@@ -1274,7 +1296,8 @@ def parse():
     ap = argparse.ArgumentParser(description="Install AI Remove for LightCraft and Chromaforge")
     ap.add_argument("--dir", help="install folder (default: ~/AIRemove)")
     ap.add_argument("--models", default=None, help=",".join(MODELS) + " | recommended | none")
-    ap.add_argument("--hf-token", default=None, help="Hugging Face token (only for SAM 3 / FLUX, models with a licence to accept)")
+    ap.add_argument("--hf-token", default=None, help="Hugging Face token (only for SAM 3 / FLUX, models with a licence "
+                    "to accept); other programs can read a command line: HF_TOKEN or --hf-token-file keep it out of it")
     ap.add_argument("--hf-token-file", default=None, help="file holding the token (read, then deleted: the MCP server uses it)")
     ap.add_argument("--torch", default="auto", choices=["auto"] + list(TORCH_FLAVOURS))
     ap.add_argument("--models-from", default=None, help="another install's models/ folder to reuse (linked)")
