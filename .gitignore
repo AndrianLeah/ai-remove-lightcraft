@@ -4,6 +4,7 @@ dist/
 # Python
 __pycache__/
 *.py[cod]
+.pytest_cache/
 
 # what an install puts next to the code when it runs from this folder
 venv/

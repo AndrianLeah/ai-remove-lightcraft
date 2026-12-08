@@ -28,14 +28,18 @@ On Windows the Python is `%USERPROFILE%\AIRemove\venv\Scripts\python.exe`. The R
 
 ## Checking a change
 
-What CI's first job runs, with Python 3 and no install:
+What CI's first job runs, with Python 3 and no install (the unit tests need `pip install pytest numpy scipy pillow
+tifffile`, no model and no app):
 
 ```sh
 git ls-files -z '*.py' | xargs -0 python3 -m py_compile
 python3 tools/i18n_check.py
 python3 tools/ci_settings.py
 shellcheck installer/bootstrap.sh mcp/run_mcp.sh "Install on Mac.command" "Install on Linux.sh"
+python3 -m pytest tests
 ```
+
+A fix comes with a test in `tests/` when what it fixes can be tested without a model or an app.
 
 Then CI installs AI Remove for real on Windows, macOS and Linux and runs removals end to end, with each kind of
 picture and with stand-ins for the large models (the `tools/ci_*.py` scripts; [`ci.yml`](.github/workflows/ci.yml) says

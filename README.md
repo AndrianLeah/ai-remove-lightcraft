@@ -476,6 +476,7 @@ Uninstalling turns the channels off.
 | `installer/` | `bootstrap.ps1` / `bootstrap.sh` (fetch uv, then run `install.py`), `install.py` (standard library only), `fetch_models.py` |
 | `mcp/` | The MCP server and its launchers |
 | `assets/icon/` | The icon, and how it was made ([assets/icon/README.md](assets/icon/README.md)) |
+| `tests/` | Unit tests (pytest) of what needs no model and no app: projects, the result's file, tiles, blending, orientation, the shared settings files, the installer's and the MCP server's checks, the window's event loops. `python -m pytest tests`; not in the release packages |
 | `tools/` | `build_dist.py` (release packages), `check_dist.py` (checks them), `i18n_check.py` (translation catalogs), `ci_smoke.py` and `ci_removal.py` (CI: a real install, then one removal end to end), `ci_fill.py` (CI: Generative fill with a stand-in FLUX), `ci_status.py` (CI: the install's status file read while it is written), `ci_settings.py` (CI: Chromaforge's names, its port clash and the Settings window's choices, with made-up apps) |
 
 Run from source with an install's Python:
