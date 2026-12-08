@@ -1215,7 +1215,7 @@ def status(d):
             rep["check"] = json.loads(txt[txt.index("{"):])
         except ValueError:
             rep["check_output"] = txt[-1000:]
-    print(json.dumps(rep, indent=1, ensure_ascii=False))
+    print(json.dumps(rep, indent=1))  # ASCII (a path's accent as è): read back right whatever the code page
 
 
 def unhook(d, cfg, host=system.LIGHTCRAFT, yes=False):
@@ -1318,13 +1318,18 @@ def uninstall(d, keep_models, yes):
     if left and s == "windows":
         import tempfile
         bat = Path(tempfile.gettempdir()) / "airemove-uninstall.cmd"
+        # cmd reads a batch file in the console's code page, and this one runs detached, with no console to switch
+        # to UTF-8: the install folder (an accent in it: Removè) comes in an environment variable, which cmd keeps in
+        # Unicode; the file holds only our own names (ASCII: what made_here knows)
+        gone = "%AIREMOVE_UNINSTALLED%"
         lines = ["@echo off", "ping 127.0.0.1 -n 4 >nul"]
-        lines += [f'rmdir /s /q "{p}" 2>nul & del /f /q "{p}" 2>nul' for p in left]
+        lines += [f'rmdir /s /q "{gone}\\{p.name}" 2>nul & del /f /q "{gone}\\{p.name}" 2>nul' for p in left]
         if not keep and not theirs:
-            lines.append(f'rmdir "{d}" 2>nul')  # the folder itself, when nothing is left in it
+            lines.append(f'rmdir "{gone}" 2>nul')  # the folder itself, when nothing is left in it
         lines.append('del "%~f0"')
         bat.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
-        subprocess.Popen(["cmd", "/c", str(bat)], creationflags=0x00000008 | 0x00000200)  # detached
+        subprocess.Popen(["cmd", "/c", str(bat)], env=dict(os.environ, AIREMOVE_UNINSTALLED=str(d)),
+                         creationflags=0x00000008 | 0x00000200)  # detached
     if not left and not keep and not theirs:
         try:
             d.rmdir()

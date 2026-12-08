@@ -10,8 +10,8 @@ pre-release). In each package:
   - the install launcher for its system and no other (all three in all-platforms);
   - the executable bit on .sh and .command files; LF line endings in shell and Python files, CRLF in .cmd / .ps1;
   - nothing that must not be shared: no .github or other dot files, no __pycache__ / .pyc, nothing an install leaves
-    (venv, models, work, airemove.json, logs...), no ObjectClear code or licence (S-Lab, non-commercial: the
-    installer downloads it, AI Remove never ships it);
+    (venv, models, work, airemove.json, logs...), no model weights (tools/repo_check.py's WEIGHTS), no ObjectClear
+    code or licence (S-Lab, non-commercial: the installer downloads it, AI Remove never ships it);
   - the files the installer and the app need.
 The three per-system packages hold the same files as all-platforms, launchers apart. Standard library only.
 Exit status 1 when anything is wrong (every problem is listed).
@@ -24,6 +24,8 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_check import WEIGHTS  # noqa: E402  the repository's list
 LAUNCHERS = {"windows": "Install on Windows.cmd", "macos": "Install on Mac.command", "linux": "Install on Linux.sh"}
 PACKAGES = {"windows": "windows.zip", "macos": "macos.zip", "linux": "linux.tar.gz", "all": "all-platforms.zip"}
 NEEDED = ["airemove/airemove.py", "airemove/ui.py", "airemove/engines.py", "airemove/blend.py", "airemove/tiles.py",
@@ -90,6 +92,8 @@ def check_package(path, os_name, version):
             bad.append(f"{r}: a dot file or folder (.github, .git...) must not be shared")
         if set(parts[:-1]) & INSTALL_LEFTOVERS or parts[-1] in LEFTOVER_FILES or r.endswith((".pyc", ".log")):
             bad.append(f"{r}: left by an install or a build, must not be shared")
+        if r.lower().endswith(WEIGHTS):
+            bad.append(f"{r}: a model's weights (or made from them) must never be shipped")
         if any(p.lower() == "objectclear" for p in parts[:-1]) or parts[-1] == "pipeline_objectclear.py" or \
                 any(sig.search(data) for sig in OBJECTCLEAR):
             bad.append(f"{r}: ObjectClear's code or licence (S-Lab, non-commercial) must never be shipped")

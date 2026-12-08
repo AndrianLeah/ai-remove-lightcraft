@@ -2726,7 +2726,7 @@ def check():
     rep["models"] = engines.available()
     rep["model_folders"] = engines.model_folders()  # parts used from the user's own folders (the rest: models/)
     rep["usable_models"] = [m for m in ENGINES if engines.usable(m, rep.get("device", "cpu"))]
-    print(json.dumps(rep, indent=1, ensure_ascii=False))
+    print(json.dumps(rep, indent=1))  # ASCII (a path's accent as è): read back right whatever the code page
     return 0
 
 
@@ -2867,7 +2867,7 @@ def run():
     except Fail as e:
         log("ERROR:", e)
         if "--auto" in sys.argv or "--check" in sys.argv:  # no window: the caller reads stdout
-            print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False), flush=True)
+            print(json.dumps({"ok": False, "error": str(e)}), flush=True)  # ASCII, as --check's
         else:
             try:
                 import tkinter as tk

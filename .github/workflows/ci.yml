@@ -1,6 +1,7 @@
 # CI. lint: every Python file compiles, the Italian catalog is complete (tools/i18n_check.py), the shell scripts pass
-# shellcheck, the unit tests pass (tests/: pytest, no model and no app, numpy/SciPy/Pillow/tifffile at the installer's
-# versions). install: on real Windows, macOS (Apple silicon) and Linux runners the installer runs the way a user starts
+# shellcheck, tools/repo_check.py finds no model weights, file over 5 MB outside LFS or token in the repository, the
+# unit tests pass (tests/: pytest, no model and no app, numpy/SciPy/Pillow/tifffile at the installer's versions).
+# install: on real Windows, macOS (Apple silicon) and Linux runners the installer runs the way a user starts
 # it (bootstrap -> uv -> install.py), light: PyTorch for the processor (Metal on the Mac), LaMa only, LightCraft left
 # alone (it is not on the runners). Then the installed app's --check; the installer again with a model the user already
 # has in a folder of their own (--model-dir: LaMa moved into a Hugging Face cache layout, used from there); one removal
@@ -47,6 +48,8 @@ jobs:
         run: python3 tools/i18n_check.py
       - name: Chromaforge's names and the Settings window's logic (tools/ci_settings.py)
         run: python3 tools/ci_settings.py
+      - name: What the repository holds (tools/repo_check.py)
+        run: python tools/repo_check.py
       - name: shellcheck
         run: shellcheck installer/bootstrap.sh mcp/run_mcp.sh "Install on Mac.command" "Install on Linux.sh"
       - name: Unit tests (tests/)
@@ -89,7 +92,7 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Windows ]; then sep="\\"; else sep=/; fi
           {
-            echo "AIREMOVE_DIR=${RUNNER_TEMP}${sep}AI Remove CI"
+            echo "AIREMOVE_DIR=${RUNNER_TEMP}${sep}AI Removè D'Angelo CI"
             echo "MCP_BEFORE_DIR=${RUNNER_TEMP}${sep}mcp-before"
             echo "UV_CACHE_DIR=${RUNNER_TEMP}${sep}uv-cache"
             echo "AIREMOVE_CI_SHOTS=${RUNNER_TEMP}${sep}window"
