@@ -49,14 +49,14 @@ def test_membrane_spreads_the_edge_difference():
 
 
 def test_membrane_on_the_coarse_grid_of_a_large_hole(monkeypatch):
-    """Solved f times coarser, then scaled up: right inside the hole. In its outermost f px the scaling mixes in the
-    zeros outside the hole: there the field is lower (about 5/6 of the edge's difference at f = 3); it also reaches a
-    little past the hole, which seamless and the tiled fill do not use."""
-    monkeypatch.setattr(blend.Membrane, "MAX_UNKNOWNS", 100)
+    """Solved f times coarser, then scaled up: the same field as on the full grid, also in the hole's outermost
+    pixels (the cells outside the hole hold the edge's difference, not 0, when it is scaled up), and 0 outside."""
     mask = disc(60, 60, 30, 30, 15)
+    ramp = np.tile(np.arange(60) * 0.2, (60, 1))
+    fine = blend.Membrane(mask).solve(ramp)
+    monkeypatch.setattr(blend.Membrane, "MAX_UNKNOWNS", 100)
     m = blend.Membrane(mask)
     assert m.f == 3
     f = m.solve(np.full(mask.shape, 7.0))
-    inner = ndi.binary_erosion(mask, iterations=2 * m.f)
-    assert np.allclose(f[inner], 7.0, atol=1e-4)
-    assert (f[mask] > 0.8 * 7.0).all() and (f[mask] <= 7.0 + 1e-6).all()
+    assert np.allclose(f[mask], 7.0, atol=1e-6) and (f[~mask] == 0).all()
+    assert np.abs(m.solve(ramp) - fine)[mask].max() < 0.25  # a 0.2-a-pixel slope, solved on cells 3 px wide

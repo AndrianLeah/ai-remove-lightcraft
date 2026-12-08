@@ -1369,9 +1369,16 @@ def install_dir(args):
     return Path(args.dir or os.environ.get("AIREMOVE_HOME") or Path.home() / "AIRemove").expanduser().resolve()
 
 
+def use_settings_of(d):
+    """The install's airemove.json for what the code reads through system (the programs chosen in Settings,
+    app_paths): run from an unpacked release package, an update would read the package folder's, which has none."""
+    system.CONFIG_FILE = d / "airemove.json"
+
+
 def main():
     args = parse()
     d = install_dir(args)
+    use_settings_of(d)
     if args.status:
         return status(d)
     if args.uninstall:

@@ -246,3 +246,15 @@ def test_uninstall_waits_for_a_running_install(tmp_path, no_system, other_proces
     with pytest.raises(I.Stop):
         I.uninstall(d, False, True)
     assert (d / "venv" / "python").exists()
+
+
+# ------------------------------------------------------------------------------------------- the install's settings
+def test_an_update_reads_the_installs_settings(tmp_path):
+    """Run from an unpacked release package, the installer reads the install's airemove.json, not the package's: the
+    programs chosen in Settings are found."""
+    d = tmp_path / "AIRemove"
+    d.mkdir()
+    (d / "airemove.json").write_text('{"app_paths": {"lightcraft": {"app": "D:/Portable/LightCraft.exe"}}}')
+    I.use_settings_of(d)
+    assert system.CONFIG_FILE == d / "airemove.json"
+    assert system.LIGHTCRAFT.chosen() == {"app": "D:/Portable/LightCraft.exe"}
