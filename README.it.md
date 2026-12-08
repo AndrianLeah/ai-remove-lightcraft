@@ -366,7 +366,8 @@ apri AI Remove. Per forzarla si usa la variabile `AIREMOVE_LANG=it` oppure `AIRE
 - `<nome della foto>.airemove`: il progetto, con tutte le rimozioni e le varianti, accanto alla foto. Con un doppio
   clic apre la foto in AI Remove. Un progetto che non corrisponde più alla sua foto, o che non si può leggere, resta
   come `<nome della foto>.airemove.bak` e ne inizia uno nuovo.
-- `~/AIRemove`: il programma, i modelli, i log (`install.log` e `work/last-run.log`).
+- `~/AIRemove`: il programma, i modelli, i log (`install.log` e `work/last-run.log`). In `work/` c'è anche una copia di
+  lavoro di ogni foto aperta in AI Remove, tolta quando resta inutilizzata per 14 giorni.
 
 ## Con un assistente AI (MCP)
 

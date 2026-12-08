@@ -100,3 +100,39 @@ def test_failed_project_save_told_once(tmp_path, monkeypatch):
     monkeypatch.setattr(A.project, "save", full)
     A.Session.save_project(s)
     assert len(told) == 2  # again after a save that worked
+
+
+class Card:
+    """A Session's run_model with a model whose variant fails as given."""
+
+    def __init__(self, error):
+        self.stop, self.freed = threading.Event(), []
+        self.error = error
+
+    def check_stop(self):
+        A.Session.check_stop(self)
+
+    def _run_model(self, r, model, prompt, progress):
+        r.counts[model] = r.counts.get(model, 0) + 1
+        raise self.error
+
+    def free_engines(self):
+        self.freed.append(True)
+
+
+def test_out_of_memory_frees_the_card_and_says_what_to_do():
+    s = Card(RuntimeError("HIP out of memory. Tried to allocate 2.00 GiB"))
+    r = types.SimpleNamespace(id=1, counts={"flux": 2}, holes={})
+    with pytest.raises(A.Fail) as e:
+        A.Session.run_model(s, r, "flux", "")
+    assert s.freed == [True] and r.counts == {"flux": 2}  # the variant's number is used again
+    assert "FLUX" in str(e.value) and "LaMa" in str(e.value)
+    assert e.value.__context__ is None and e.value.__cause__ is None  # nothing holds the step's tensors
+
+
+def test_other_errors_are_not_out_of_memory():
+    s = Card(ValueError("a bug"))
+    r = types.SimpleNamespace(id=1, counts={}, holes={})
+    with pytest.raises(ValueError):
+        A.Session.run_model(s, r, "rorem", "")
+    assert s.freed == []

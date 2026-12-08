@@ -49,7 +49,7 @@ usage: airemove.py [PHOTO…] [--app A] [--id PHOTO_ID] [--variants N]   a photo
                                                              set-up, the models' folders
 A: lightcraft | chromaforge
 """
-import argparse, base64, collections, json, os, re, socket, subprocess, sys, threading, time, traceback, zlib
+import argparse, base64, collections, json, os, re, shutil, socket, subprocess, sys, threading, time, traceback, zlib
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter
@@ -1331,6 +1331,22 @@ def unique_path(p):
 
 # ------------------------------------------------------------------------------------------------ timings
 TIMINGS = ROOT / "work" / "timings.json"
+WORK_DAYS = 14  # a session's folder in work/ (a full-size copy of its photo, its areas, its variants) is kept this long
+
+
+def clean_work(folder, keep=None, days=WORK_DAYS):
+    """The session folders in `folder` (work/: <photo>-YYYYMMDD-HHMMSS) not changed for `days` removed; `keep`, the
+    session's own, never. What matters of them is in the project next to each photo; an old one only lets a result
+    made before projects existed be adopted with its exact variants (Session._work_areas)."""
+    cutoff = time.time() - days * 86400
+    for d in sorted(folder.iterdir()) if folder.is_dir() else []:
+        try:
+            if (d != keep and d.is_dir() and re.fullmatch(r".+-\d{8}-\d{6}", d.name)
+                    and d.stat().st_mtime < cutoff):
+                shutil.rmtree(d)
+                log(f"work: {d.name} removed (not used for {days} days)")
+        except OSError as e:  # in use (another AI Remove on that photo), or half removed: next time
+            log(f"work: {d.name} not removed ({e})")
 DEFAULT_TIMES = {"lama": 16, "sdxl_load": 25, "sdxl_variant": 8, "flux_load": 20, "flux_variant": 90,
                  "fill_load": 20, "fill_variant": 90,
                  "rorem_load": 20, "rorem_variant": 7,
@@ -1591,6 +1607,7 @@ class Session:
             self.find()
         self.work = ROOT / "work" / f"{self.src_path.stem}-{time.strftime('%Y%m%d-%H%M%S')}"
         self.work.mkdir(parents=True, exist_ok=True)
+        threading.Thread(target=clean_work, args=(ROOT / "work", self.work), daemon=True).start()
         if self.standalone:
             self.init_mask, self.lum_e, dng = extract_headless(self.src_path, self.work)
         else:
@@ -2138,6 +2155,16 @@ class Session:
                 log(f"SAM 3: photo analysed in {time.time() - t0:.1f}s")
             return self.sam
 
+    def free_engines(self):
+        """Every model but SAM 3 off the graphics card (out of memory: Session.run_model); get_engine loads one
+        again. SAM 3 stays, as when SDXL's weights move to RAM: selecting goes on."""
+        with self._engine_lock:
+            for attr in ENGINE_ATTRS.values():
+                if getattr(self, attr) is not None:
+                    getattr(self, attr).unload()
+                    setattr(self, attr, None)
+        engines._free_gpu()
+
     def engine_loaded(self, model):
         if model == "osor":
             return self.flux is not None and self.flux.osor_loaded()
@@ -2208,6 +2235,18 @@ class Session:
             engines._free_gpu()
             log(f"#{r.id}: stopped, {MODELS[model]} {k + 1} dropped")
             raise
+        except Exception as e:
+            if not engines._out_of_memory(e):
+                raise
+            oom = (str(e).splitlines() or [type(e).__name__])[0][:160]
+        # out of the except: its traceback no longer holds the step's tensors on the card
+        r.counts[model] = k
+        r.holes.pop(f"{MODELS[model]} {k + 1}", None)
+        self.free_engines()
+        log(f"#{r.id}: out of video memory in {MODELS[model]} {k + 1} ({oom}): the models are off the card")
+        raise Fail(_("The graphics card ran out of memory for {model}. AI Remove has freed it: try again, or first "
+                     "close the programs using the card (games, other AI apps), or choose LaMa, which needs the "
+                     "least.", model=MODELS[model]))
 
     def _run_model(self, r, model, prompt, progress):
         eng = self.get_engine(model)

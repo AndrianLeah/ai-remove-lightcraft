@@ -103,3 +103,63 @@ def test_uninstall_in_a_clone_keeps_its_code(tmp_path, no_system):
     I.uninstall(d, False, True)
     assert sorted(p.name for p in d.iterdir()) == [".git", "AGENTS.md", "README.md", "airemove", "installer", "mcp",
                                                    "notes.md", "tools"]
+
+
+# ------------------------------------------------------------------------------------------------ pinned packages
+UV_NO_VERSION = """  x No solution found when resolving dependencies:
+  `-> Because there is no version of numpy==2.5.4 and you require numpy==2.5.4, we can conclude that your
+      requirements are unsatisfiable."""
+UV_NETWORK = """error: Failed to fetch: `https://pypi.org/simple/numpy/`
+  Caused by: Request failed after 3 retries"""
+
+
+@pytest.mark.parametrize("text, missing", [
+    (UV_NO_VERSION, True),
+    ("ERROR: Could not find a version that satisfies the requirement torch==2.9.1", True),
+    ("ERROR: No matching distribution found for torch==2.9.1", True),
+    (UV_NETWORK, False),
+    ("error: failed to write to file: No space left on device (os error 28)", False),
+])
+def test_pin_missing_told_apart(text, missing):
+    assert I.pin_missing(text) == missing
+
+
+@pytest.fixture
+def runs(monkeypatch):
+    """I.run answering each call with the next (code, output) of `runs.answers`; the commands in `runs.calls`."""
+    state = types.SimpleNamespace(answers=[], calls=[])
+
+    def run(cmd, env=None, check=True, quiet=False, cwd=None):
+        state.calls.append(cmd[0])
+        code, txt = state.answers.pop(0)
+        if check and code:
+            raise I.Stop("failed")
+        return code, txt
+
+    monkeypatch.setattr(I, "run", run)
+    return state
+
+
+def test_pinned_installed(runs):
+    runs.answers = [(0, "Installed 5 packages")]
+    I.pinned(["pinned"], ["newest"], {}, "newest instead")
+    assert runs.calls == ["pinned"]
+
+
+def test_newest_only_when_a_pin_does_not_exist_here(runs):
+    runs.answers = [(1, UV_NO_VERSION), (0, "ok")]
+    I.pinned(["pinned"], ["newest"], {}, "newest instead")
+    assert runs.calls == ["pinned", "newest"]
+
+
+def test_a_network_blip_is_tried_again(runs):
+    runs.answers = [(2, UV_NETWORK), (0, "ok")]
+    I.pinned(["pinned"], ["newest"], {}, "newest instead")
+    assert runs.calls == ["pinned", "pinned"]
+
+
+def test_a_failing_network_stops_the_install_never_the_newest(runs):
+    runs.answers = [(2, UV_NETWORK), (2, UV_NETWORK)]
+    with pytest.raises(I.Stop):
+        I.pinned(["pinned"], ["newest"], {}, "newest instead")
+    assert runs.calls == ["pinned", "pinned"]

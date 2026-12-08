@@ -36,9 +36,11 @@ Setup of the server: `mcp/README.md`.
    folder, stops if the model is not there, uses what it finds where it is and downloads only the missing parts.
 4. **Hugging Face token, only if needed.** Ask for a token only when FLUX is wanted, or SAM 3 is wanted and neither
    LightCraft nor Chromaforge has downloaded it. The token is the user's own Read token, and they must have accepted the licence on the model
-   page. Never invent one. Never print it back.
+   page. Never invent one. Never print it back. Pass it in the environment (`HF_TOKEN`) or in a file
+   (`--hf-token-file FILE`, deleted once read), not as `--hf-token`: other programs can read a command line for the
+   whole install.
 5. **Install, non-interactively:**
-   - macOS / Linux: `sh installer/bootstrap.sh --yes --models lama,sam3,rorem --apps both [--hf-token T]`
+   - macOS / Linux: `sh installer/bootstrap.sh --yes --models lama,sam3,rorem --apps both [--hf-token-file FILE]`
    - Windows: `powershell -NoProfile -ExecutionPolicy Bypass -File installer\bootstrap.ps1 --yes --models lama,sam3,rorem --apps both`
 
    **Windows, inside the Claude desktop app** (or any packaged MSIX app): processes you start write AppData into a

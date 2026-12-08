@@ -288,7 +288,7 @@ Other options:
 |---|---|
 | `--dir DIR` | Install somewhere other than `~/AIRemove` |
 | `--apps lightcraft\|chromaforge\|both\|none` | The apps to set up, without the question (with `--yes` and no `--apps`: the ones chosen last time, else the ones installed) |
-| `--hf-token TOKEN` | Token for the gated models (SAM 3, FLUX) |
+| `--hf-token-file FILE` | The token for the gated models (SAM 3, FLUX), read from a file that is then deleted; or put it in the `HF_TOKEN` variable. `--hf-token TOKEN` works too, but other programs on the computer can read a command line |
 | `--torch cuda\|rocm\|rocm-win\|xpu\|mps\|cpu` | Override the detected PyTorch build |
 | `--model-dir MODEL=FOLDER` | Use a model you already have on disk, where it is (see below); once per model |
 | `--models-from OTHER/models` | Reuse another install's models (linked, no extra space) |
@@ -397,6 +397,7 @@ name says (`Remove: a wooden bench`) into the mask, as one removal.
 | `<name>-AIRemove.dng` (a picture: `.jpg`, `.png`… as the original) | next to the original, stacked with it in LightCraft or Chromaforge (on its own: only next to it) | the retouched photo |
 | `<photo name>.airemove` | next to the photo | the project: every removal and its variants. Double-click it to open the photo in AI Remove. One that no longer matches its photo, or cannot be read, is kept as `<photo name>.airemove.bak` and a new one starts |
 | `install.log`, `work/last-run.log` | in `~/AIRemove` | logs |
+| `work/<photo name>-<date>-<time>/` | in `~/AIRemove` | a working copy of a photo opened in AI Remove, and its areas; removed once not used for 14 days |
 
 ## Settings
 

@@ -46,3 +46,9 @@ def test_prompt_cache(tmp_path, monkeypatch):
     assert engines.FLUX.embeddings(flux, "a wooden bench", log=quiet)["pooled"] == "POOLED"
     assert len(encoded) == 2 and json.loads(f.read_text())["pooled"] == "POOLED"
     assert [p.name for p in (tmp_path / "flux_prompts").iterdir()] == [f.name]
+
+
+def test_out_of_memory_told_apart_without_pytorch():
+    assert engines._out_of_memory(RuntimeError("HIP out of memory. Tried to allocate 20.00 MiB"))
+    assert engines._out_of_memory(RuntimeError("CUDA out of memory."))
+    assert not engines._out_of_memory(ValueError("a bug"))
