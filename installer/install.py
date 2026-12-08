@@ -1276,7 +1276,8 @@ def uninstall(d, keep_models, yes):
     if left and s == "windows":
         import tempfile
         bat = Path(tempfile.gettempdir()) / "airemove-uninstall.cmd"
-        lines = ["@echo off", "ping 127.0.0.1 -n 4 >nul"]
+        # cmd reads a batch file in the console's code page: UTF-8 from the second line on, for a path's accent
+        lines = ["@echo off", "chcp 65001 >nul", "ping 127.0.0.1 -n 4 >nul"]
         lines += [f'rmdir /s /q "{p}" 2>nul & del /f /q "{p}" 2>nul' for p in left]
         if not keep and not theirs:
             lines.append(f'rmdir "{d}" 2>nul')  # the folder itself, when nothing is left in it
