@@ -87,7 +87,7 @@ class Membrane:
     OTHER = (0.5, 0.25)
 
     def __init__(self, mask):
-        self.full_shape = mask.shape
+        self.full_shape, self.hole = mask.shape, mask
         H0, W0 = mask.shape
         self.edge = ndi.binary_dilation(mask, ndi.generate_binary_structure(2, 1)) & ~mask
         self.f = int(np.ceil(np.sqrt(mask.sum() / self.MAX_UNKNOWNS))) if mask.sum() > self.MAX_UNKNOWNS else 1
@@ -113,8 +113,9 @@ class Membrane:
             pad[:H0, :W0] = d
             d = pad.reshape(Hc, f, Wc, f).mean(axis=(1, 3))
         o = _apply(self.harmonic, d)
-        if f > 1:
-            o = ndi.zoom(o, f, order=1)[:self.full_shape[0], :self.full_shape[1]]
+        if f > 1:  # outside the hole the edge's own difference: scaled up, the hole's rim leans toward it, not toward 0
+            o = np.where(self.mask, o, d)
+            o = ndi.zoom(o, f, order=1)[:self.full_shape[0], :self.full_shape[1]] * self.hole
         return o
 
     def solve_local(self, d, which=0):
