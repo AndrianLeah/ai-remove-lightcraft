@@ -67,6 +67,12 @@ import tiles  # noqa: E402
 import project  # noqa: E402
 import system  # noqa: E402
 from i18n import _  # noqa: E402
+# in modules of their own, every name still airemove's: the app's errors (one class each, also when this file
+# runs as a script), the running app's control channel, the photo's orientations and masks
+from errors import Fail, Stopped  # noqa: E402
+from lc import LC  # noqa: E402
+from geometry import (apply_t, feathered, grow, invert_t, match_orientation, rect_t, small,  # noqa: E402
+                      transforms)
 
 SHORTCUT = "Cmd+Shift+X" if system.system() == "macos" else "Ctrl+Shift+X"
 MASK_PREFIXES = ("rimuovi", "remove")
@@ -187,163 +193,6 @@ def log(*a):
             f.write(line + "\n")
     except OSError:
         pass
-
-
-class Fail(Exception):
-    pass
-
-
-class Stopped(Exception):
-    """The window's Stop: the variant under way was dropped, between two of its steps (Session.stop)."""
-
-
-class LC:
-    """The running LightCraft (or Chromaforge: host), through its control channel: one JSON request per line on
-    127.0.0.1:<port>, one reply per line (LightCraft docs/control-protocol.md). Commands go through engine.execute;
-    replies are {"ok": true, "result": ...} or {"ok": false, "error": ...}. An app that wants a token (Chromaforge) gets
-    it first on every new connection. One connection, one request at a time (the window's threads share it)."""
-
-    def __init__(self, port=None, host=None):
-        self.host = host or system.LIGHTCRAFT
-        self.port = port or self.host.port()
-        self._lock = threading.Lock()
-        self._sock, self._buf, self._id = None, b"", 0
-
-    @property
-    def name(self):
-        return self.host.name
-
-    def _not_running(self, e):
-        return Fail(_("{app} does not answer on port {port} ({error}).\n\nOpen {app}. If it is open already, close "
-                      "it and open it again: AI Remove talks to it through its control channel, which the "
-                      "installation turns on ({variable}) but only for {app} started after it. On Linux with Wayland "
-                      "{app}'s window must be visible.",
-                      app=self.name, port=self.port, error=type(e).__name__, variable=self.host.var("CONTROL_PORT")))
-
-    def _connect(self):
-        """A new connection; with the app's token first when it wants one (it closes a connection that starts
-        with anything else)."""
-        self._sock = socket.create_connection(("127.0.0.1", self.port), timeout=5)
-        self._sock.settimeout(180)  # LightCraft gives a request up to 60 s; exports of big raws included
-        token = self.host.token(self.port)
-        if token:
-            self._send("auth", {"token": token})
-            r = self._reply()
-            if not r.get("ok"):
-                self.close()
-                raise Fail(_("{app} did not accept AI Remove on its control channel ({error}). Close {app} and open "
-                             "it again.", app=self.name, error=r.get("error")))
-
-    def _send(self, method, params):
-        self._id += 1
-        self._sock.sendall((json.dumps({"id": self._id, "method": method, "params": params}) + "\n").encode())
-
-    def _reply(self):
-        while b"\n" not in self._buf:
-            chunk = self._sock.recv(1 << 20)
-            if not chunk:
-                raise ConnectionResetError(f"connection closed by {self.name}")
-            self._buf += chunk
-        line, self._buf = self._buf.split(b"\n", 1)
-        return json.loads(line.decode("utf-8").lstrip("﻿"))
-
-    def close(self):
-        if self._sock is not None:
-            try:
-                self._sock.close()
-            except OSError:
-                pass
-        self._sock, self._buf = None, b""
-
-    def _request(self, method, params):
-        """One request -> its reply. A connection found closed is reopened once (the request never reached the
-        app then); a timeout is not retried (the app may still be running it)."""
-        for attempt in (0, 1):
-            sent = False
-            try:
-                if self._sock is None:
-                    self._connect()
-                self._send(method, params)
-                sent = True
-                return self._reply()
-            except socket.timeout as e:
-                self.close()
-                raise Fail(_("{app} did not answer {command} in time", app=self.name,
-                             command=params.get("command", method))) from e
-            except (OSError, ValueError) as e:
-                self.close()
-                if attempt or (sent and not isinstance(e, (ConnectionResetError, BrokenPipeError))):
-                    raise self._not_running(e) from e
-
-    def run(self, cmds):
-        """Run commands in order; every reply is returned (a failed one does not stop the rest)."""
-        with self._lock:
-            return [self._request("engine.execute", {"command": c["command"], "params": c.get("params") or {}})
-                    for c in cmds]
-
-    def one(self, cid, params=None):
-        r = self.run([{"command": cid, "params": params or {}}])[0]
-        if not r.get("ok"):
-            raise Fail(f"{cid}: {r.get('error')}")
-        return r.get("result")
-
-    def state(self):
-        return self.one("library.state")
-
-    def call(self, method, params=None):
-        """A method of the control channel other than engine.execute (ui.inspect, ui.set): its result."""
-        with self._lock:
-            r = self._request(method, params or {})
-        if not r.get("ok"):
-            raise Fail(f"{method}: {r.get('error')}")
-        return r.get("result")
-
-
-# ------------------------------------------------------------------------------------------------ geometry helpers
-def transforms():
-    for flip in (False, True):
-        for k in range(4):
-            yield (k, flip)
-
-
-def apply_t(a, t):
-    k, flip = t
-    return np.rot90(np.fliplr(a) if flip else a, k)
-
-
-def invert_t(b, t):
-    k, flip = t
-    a = np.rot90(b, -k)
-    return np.fliplr(a) if flip else a
-
-
-def small(a, w=192):
-    h = max(8, int(round(w * a.shape[0] / a.shape[1])))
-    im = Image.fromarray(a.astype(np.float32), mode="F").resize((w, h), Image.BILINEAR)
-    x = np.log1p(np.asarray(im) * 50.0)
-    return (x - x.mean()) / (x.std() + 1e-9)
-
-
-def match_orientation(sensor_lum, export_lum):
-    """Which rotation/flip turns the sensor frame into LightCraft's (uncropped) export frame."""
-    ex_aspect = export_lum.shape[1] / export_lum.shape[0]
-    best = None
-    for t in transforms():
-        c = apply_t(sensor_lum, t)
-        if abs(c.shape[1] / c.shape[0] - ex_aspect) > 0.03 * ex_aspect:
-            continue
-        score = float((small(c) * small(export_lum)).mean())
-        if best is None or score > best[0]:
-            best = (score, t)
-    if best is None or best[0] < 0.5:
-        raise Fail(_("cannot align the export with the sensor (correlation {score})",
-                       score=f"{best[0]:.2f}" if best else "n/a"))
-    return best[1], best[0]
-
-
-def grow(mask_bool, px):
-    """Round dilation by px pixels."""
-    return ndi.distance_transform_edt(~mask_bool) <= px
 
 
 def tone_curve(xs, ys):
@@ -1425,19 +1274,6 @@ def update_available():
     return None
 
 
-def rect_t(r, shape, t):
-    """Rectangle (y0, y1, x0, x1) of an array with `shape` -> the same rectangle after apply_t(array, t)."""
-    y0, y1, x0, x1 = r
-    H, W = shape
-    k, flip = t
-    if flip:
-        x0, x1 = W - x1, W - x0
-    for __ in range(k % 4):  # np.rot90: out[i, j] = a[j, W-1-i]
-        y0, y1, x0, x1 = W - x1, W - x0, y0, y1
-        H, W = W, H
-    return y0, y1, x0, x1
-
-
 MODELS = {m: s.label for m, s in ENGINES.items()}  # model -> its variants' label
 LABEL_MODELS = {v: k for k, v in MODELS.items()}  # a variant label's first word -> its model
 
@@ -1521,19 +1357,6 @@ class Removal:
 def model_kind(model):
     """What a model's variants do: "reflect" (Remove reflections), "draw" (Draw something new) or "remove"."""
     return "reflect" if model in REFLECTION_MODELS else "draw" if model in DRAW_MODELS else "remove"
-
-
-def feathered(mask, sigma):
-    """A selection (bool) fading out around it over a gaussian of sigma pixels, 0..1 float32: blurred on the mask made
-    smaller when sigma is large (a whole photo's in ~0.1 s, not 4), all of it 1 for a mask that is all True."""
-    if mask.all():
-        return np.ones(mask.shape, np.float32)
-    f = max(1, int(sigma // 6))  # blurred 6 pixels or more at the smaller size: within 1 % of the exact one
-    h, w = mask.shape
-    H, W = -(-h // f) * f, -(-w // f) * f  # a multiple of f: the smaller mask lies exactly on the pixels
-    a = np.pad(mask.astype(np.float32), ((0, H - h), (0, W - w)), mode="edge")
-    small = ndi.gaussian_filter(a.reshape(H // f, f, W // f, f).mean(axis=(1, 3)), sigma / f, mode="nearest")
-    return np.clip(np.asarray(Image.fromarray(small).resize((W, H), Image.BILINEAR))[:h, :w], 0, 1)
 
 
 def label_text(label):
