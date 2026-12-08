@@ -119,7 +119,8 @@ def symbols(tk, ui, app, r, begin):
         fs = r.tk.call("::tk::pkgconfig", "get", "fontsystem")
     except tk.TclError:
         fs = "?"
-    if not ui.CORE_FONTS:
+    import uitheme
+    if not uitheme.CORE_FONTS:  # check_fonts sets it there (ui.CORE_FONTS is a copy from before)
         print(f"  --  the symbols stay as they are: Tk draws with its system's fonts ({fs})")
         return
     from PIL import Image, ImageGrab
