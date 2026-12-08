@@ -1360,7 +1360,7 @@ def measured(key, seconds):
     old = d.get(key)
     d[key] = round(seconds if old is None else 0.5 * old + 0.5 * seconds, 1)
     try:
-        TIMINGS.write_text(json.dumps(d, indent=1), encoding="utf-8")
+        system.write_json(TIMINGS, d, indent=1)  # whole: the window, the panel and --auto all write it
     except OSError:
         pass
 
@@ -1384,7 +1384,7 @@ def remember(key, value):
     if d.get(key) != value:
         d[key] = value
         try:
-            SETTINGS.write_text(json.dumps(d, indent=1), encoding="utf-8")
+            system.write_json(SETTINGS, d, indent=1)  # whole: the window, the panel and --auto all write it
         except OSError:
             pass
 
@@ -1562,6 +1562,8 @@ class Session:
         self._engine_lock = threading.RLock()
         self.stop = threading.Event()  # set by the window's Stop: generations end at their next step (Stopped)
         self._proj_lock = threading.Lock()
+        # a project file that cannot be saved: said once per new error, where the user is (the window, the panel)
+        self.on_project_error, self.project_error = None, None
         self._area_lock = threading.RLock()  # the working sensor data and the areas rendered from it
         self._work_cfa, self._work_key = None, None
         self.dng_path, self.dng_id, self.restored = None, None, None
@@ -1656,11 +1658,24 @@ class Session:
             self.removals.append(r)
         self.next_id = max([meta.get("next_id", 1)] + [r.id + 1 for r in self.removals])
         d = meta.get("dng") or {}
-        if d.get("path") and Path(d["path"]).exists():
-            self.dng_path, self.dng_id = Path(d["path"]), d.get("id")
+        self.dng_path = self.result_named(d.get("path"))
+        if self.dng_path is not None:  # its id in the app only for the file it was made from (not a copied folder's)
+            same = os.path.normcase(os.path.abspath(d["path"])) == os.path.normcase(os.path.abspath(self.dng_path))
+            self.dng_id = d.get("id") if same else None
         self.restored = meta
         log(f"project reopened: {len(self.removals)} removals, saved {meta.get('saved')}"
             + (f", result {self.dng_path.name}" if self.dng_path else ""))
+
+    def result_named(self, path):
+        """The project's result, by its name, next to the photo, as write_all names it (<stem>-AIRemove[-N] and the
+        result's extension); None when there is no such file. A folder copied elsewhere with its project saves into
+        its own result, and a project can never send a save to another file."""
+        name = re.split(r"[\\/]", path)[-1] if isinstance(path, str) else ""
+        suffix = ".dng" if isinstance(self.raw, RawDNG) else self.src_path.suffix
+        if not re.fullmatch(rf"{re.escape(self.src_path.stem)}-AIRemove(-\d+)?{re.escape(suffix)}", name, re.I):
+            return None
+        p = self.src_path.with_name(name)
+        return p if p.is_file() else None
 
     # -------------------------------------------------------------- results made before projects existed
     def adopt_legacy(self):
@@ -1822,8 +1837,14 @@ class Session:
         with self._proj_lock:
             try:
                 project.save(self)
-            except OSError as e:
-                log(f"ERROR saving the project: {e}")
+                self.project_error = None
+            except Exception as e:  # the removals stay in memory, and the next change saves again
+                log(f"ERROR saving the project: {e!r}")
+                if repr(e) != self.project_error and self.on_project_error is not None:
+                    self.on_project_error(_("{file} could not be saved ({error}): the removals stay here, and it is "
+                                            "saved again at the next change",
+                                            file=project.path_for(self.src_path).name, error=e))
+                self.project_error = repr(e)
 
     # -------------------------------------------------------------- removals
     def working_cfa(self, upto=None):

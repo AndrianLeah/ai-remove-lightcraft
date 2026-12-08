@@ -395,7 +395,7 @@ name says (`Remove: a wooden bench`) into the mask, as one removal.
 | File | Where | What |
 |---|---|---|
 | `<name>-AIRemove.dng` (a picture: `.jpg`, `.png`… as the original) | next to the original, stacked with it in LightCraft or Chromaforge (on its own: only next to it) | the retouched photo |
-| `<photo name>.airemove` | next to the photo | the project: every removal and its variants. Double-click it to open the photo in AI Remove |
+| `<photo name>.airemove` | next to the photo | the project: every removal and its variants. Double-click it to open the photo in AI Remove. One that no longer matches its photo, or cannot be read, is kept as `<photo name>.airemove.bak` and a new one starts |
 | `install.log`, `work/last-run.log` | in `~/AIRemove` | logs |
 
 ## Settings
@@ -455,7 +455,7 @@ LightCraft and Chromaforge do it. To add a language:
 | **Linux** | `uninstall.sh` in `~/AIRemove` |
 
 Uninstalling removes the app, its models and the settings it added to LightCraft and Chromaforge. Your photos, the
-DNGs it made and the `.airemove` projects stay.
+DNGs it made, the `.airemove` projects and any files of your own in its folder stay.
 
 ## Privacy and security
 

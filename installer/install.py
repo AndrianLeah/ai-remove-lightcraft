@@ -1117,7 +1117,7 @@ def read_cfg(d):
 
 
 def write_cfg(d, cfg):
-    (d / "airemove.json").write_text(json.dumps(cfg, indent=1, ensure_ascii=False), encoding="utf-8")
+    system.write_json(d / "airemove.json", cfg, indent=1, ensure_ascii=False)  # whole: the app may be reading it
 
 
 def status(d):
@@ -1182,7 +1182,26 @@ def unhook(d, cfg, host=system.LIGHTCRAFT, yes=False):
         out.write("  ! " + _("ui.json not changed: {error}", error=e))
 
 
+# what an install puts in its folder, and what older versions put there; with the code (COPY, and the rest of the
+# package where it was installed in the unpacked package) unless the folder is a clone of the repository. Anything
+# else in the folder is the user's and stays
+MADE = {"venv", "python", "bin", "models", "work", "launcher", "airemove.json", "install.log", "install-status.json",
+        "install-status.tmp", "run-installer.cmd", ".hf-token", "Uninstall AI Remove.cmd",
+        "Uninstall AI Remove.command", "uninstall.sh", "airemove-flatpak.sh", "60-lightcraft-control.conf"}
+CODE = set(COPY) | {"tools", "CONTRIBUTING.md", "SECURITY.md", "Install on Windows.cmd", "Install on Mac.command",
+                    "Install on Linux.sh"}
+
+
+def made_here(d, item):
+    """Whether item in the install folder d is the install's own: uninstall removes those only."""
+    if item.name in CODE:
+        return not (d / ".git").exists()
+    return item.name in MADE or re.fullmatch(r"(airemove\.json|install-status\.json)\.\d+\.tmp", item.name) is not None
+
+
 def uninstall(d, keep_models, yes):
+    if d.exists() and not any((d / f).exists() for f in ("airemove.json", "install-status.json", "install.log")):
+        raise Stop(_("{dir} is not an AI Remove installation: nothing was removed", dir=d))
     cfg = read_cfg(d)
     s = system.system()
     if not ask((_("Uninstall AI Remove from {dir}, keeping the models?", dir=d) if keep_models else
@@ -1209,9 +1228,13 @@ def uninstall(d, keep_models, yes):
                 f.unlink(missing_ok=True)
         linux_project_type(data, remove=True)
     keep = {"models"} if keep_models else set()
-    left = []
+    left, theirs = [], []
     for item in list(d.iterdir()) if d.exists() else []:
         if item.name in keep:
+            continue
+        if not made_here(d, item):
+            if item.name not in CODE and item.name != ".git":  # a clone's code stays without a word
+                theirs.append(item.name)
             continue
         if s == "windows" and item.suffix.lower() == ".cmd":
             # cmd may be running it (Settings > Apps, the MCP server): removed now, cmd would stop with "the batch
@@ -1227,13 +1250,20 @@ def uninstall(d, keep_models, yes):
         bat = Path(tempfile.gettempdir()) / "airemove-uninstall.cmd"
         lines = ["@echo off", "ping 127.0.0.1 -n 4 >nul"]
         lines += [f'rmdir /s /q "{p}" 2>nul & del /f /q "{p}" 2>nul' for p in left]
-        if not keep:
-            lines.append(f'rmdir /s /q "{d}" 2>nul')
+        if not keep and not theirs:
+            lines.append(f'rmdir "{d}" 2>nul')  # the folder itself, when nothing is left in it
         lines.append('del "%~f0"')
         bat.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
         subprocess.Popen(["cmd", "/c", str(bat)], creationflags=0x00000008 | 0x00000200)  # detached
+    if not left and not keep and not theirs:
+        try:
+            d.rmdir()
+        except OSError:
+            pass
     out.write(_("AI Remove uninstalled.") + (" " + _("The models stay in {dir}.", dir=d / "models")
                                               if keep_models else ""))
+    if theirs:
+        out.write(_("Left in {dir}, not made by AI Remove: {names}", dir=d, names=", ".join(sorted(theirs))))
     mine = sorted(set((cfg.get("model_paths") or {}).values()))
     if mine:
         out.write(_("Your own model folders are left as they are: {dirs}", dirs=", ".join(mine)))

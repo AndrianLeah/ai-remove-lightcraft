@@ -727,6 +727,7 @@ class App:
         done here. start: where to begin, as the panel was — {"removal", "selection", "model", "prompts", "variants"}."""
         self.s, self.args = session, args
         self.on_close, self.start, self.closed = on_close, start or {}, False
+        self.tell_project_errors()
         self.events = queue.Queue()  # workers -> window
         self.jobs = queue.Queue()  # window -> main worker (new removal / more variants / save)
         self.clicks = queue.Queue()  # window -> SAM worker
@@ -3082,10 +3083,16 @@ class App:
         A.log("closed")
         self.quit()
 
+    def tell_project_errors(self):
+        """A project file that cannot be saved is said in this window while it is shown (in the panel's after)."""
+        self.panel_project_error = self.s.on_project_error
+        self.s.on_project_error = lambda msg: self.post("error", msg)
+
     def reopen(self, start):
         """Opened again from the panel, after it was kept hidden: as the panel is now — the removals it made or deleted
         since, the selection, the tab, the model, the texts, the number of variants."""
         self.start = start or {}
+        self.tell_project_errors()
         live = [r for r in self.s.removals if not r.deleted]
         for rid in [rid for rid in self.row_widgets if not any(x.id == rid for x in live)]:
             self.row_widgets.pop(rid)[0].destroy()
@@ -3142,6 +3149,7 @@ class App:
             for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):  # bind_all: the panel's widgets too
                 self.root.unbind_all(seq)
             try:
+                self.s.on_project_error = self.panel_project_error  # the panel says them again
                 self.on_close(self)
             finally:
                 self.root.withdraw()
