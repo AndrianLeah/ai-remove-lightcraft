@@ -642,6 +642,9 @@ def handle(msg):
 
 
 def main():
+    # the install's settings (the programs chosen in its Settings window), also when this server runs from a clone or
+    # an unpacked package
+    system.CONFIG_FILE = install_dir() / "airemove.json"
     out = sys.stdout
     try:
         sys.stdin.reconfigure(encoding="utf-8")
