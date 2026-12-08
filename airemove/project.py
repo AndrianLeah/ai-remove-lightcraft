@@ -96,12 +96,15 @@ def save(s):
                 files[v["hole"]] = r.png.setdefault(label + "#hole", mask_png(hole))
             e["variants"].append(v)
         meta["removals"].append(e)
-    tmp = p.with_name(p.name + ".tmp")
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:  # PNGs are compressed already
-        z.writestr("project.json", json.dumps(meta, indent=1))
-        for name, data in files.items():
-            z.writestr(name, data)
-    os.replace(tmp, p)
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")  # this process's: the window, the panel and --auto may all save
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:  # PNGs are compressed already
+            z.writestr("project.json", json.dumps(meta, indent=1))
+            for name, data in files.items():
+                z.writestr(name, data)
+        os.replace(tmp, p)
+    finally:
+        tmp.unlink(missing_ok=True)  # left only when the save failed
     return p
 
 
@@ -116,8 +119,8 @@ def load(raw_path, log=print):
         with zipfile.ZipFile(p) as z:
             meta = json.loads(z.read("project.json"))
             if meta.get("raw", {}).get("name") != raw_path.name or meta["raw"].get("size") != raw_path.stat().st_size:
-                log(f"project {p.name} belongs to another file: ignored")
-                return None
+                z.close()  # set aside below: Windows renames no open file
+                return _set_aside(p, "belongs to another file", log)
             out = []
             for e in meta["removals"]:
                 sel = np.asarray(Image.open(io.BytesIO(z.read(f"r{e['id']}/selection.png"))).convert("L")) > 127
@@ -137,6 +140,21 @@ def load(raw_path, log=print):
                     vs.append((v["label"], Image.open(io.BytesIO(b)).convert("RGB"), b, hole))
                 out.append((e, sel, area, vs, light))
         return meta, out
-    except (OSError, KeyError, ValueError, zipfile.BadZipFile) as err:
+    except PermissionError as err:  # in use this moment (another AI Remove replacing it): nothing to set aside
         log(f"project {p.name} unreadable ({type(err).__name__}): ignored")
         return None
+    except Exception as err:  # broken, cut short or not a project: never a crash on opening the photo
+        return _set_aside(p, f"unreadable ({type(err).__name__})", log)
+
+
+def _set_aside(p, why, log):
+    """A project that cannot be used here is kept under another name, never written over by the next save: its
+    removals are not lost (IMG_1.CR3.airemove -> IMG_1.CR3.airemove.bak, then .bak-2...). None, as load's answer."""
+    bak = next(b for b in (p.with_name(p.name + (".bak" if n == 1 else f".bak-{n}")) for n in range(1, 1000))
+               if not b.exists())
+    try:
+        os.replace(p, bak)
+        log(f"project {p.name} {why}: kept as {bak.name}, a new one starts")
+    except OSError as e:
+        log(f"project {p.name} {why}, not set aside ({e}): ignored")
+    return None

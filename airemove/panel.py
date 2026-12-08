@@ -1043,6 +1043,7 @@ class Panel:
         """A Session on the photo, the mask as its selection, with the engines an earlier photo's Session loaded."""
         args = Namespace(id=pid, raw=None, variants=None, auto=None, shadow=False, check=False, app=self.host.key)
         s = A.Session(self.lc, args)
+        s.on_project_error = lambda msg: self.events.put(("error", msg))
         s.find()
         chosen = [m for m in s.info["develop"]["masks"] if m["id"] == mask_id]
         s.targets, s.prompt = chosen, ""

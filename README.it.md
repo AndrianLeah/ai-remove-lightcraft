@@ -364,7 +364,8 @@ apri AI Remove. Per forzarla si usa la variabile `AIREMOVE_LANG=it` oppure `AIRE
     dell'originale.
   - **Non copiate:** le note del produttore, che non si possono copiare in un altro file.
 - `<nome della foto>.airemove`: il progetto, con tutte le rimozioni e le varianti, accanto alla foto. Con un doppio
-  clic apre la foto in AI Remove.
+  clic apre la foto in AI Remove. Un progetto che non corrisponde più alla sua foto, o che non si può leggere, resta
+  come `<nome della foto>.airemove.bak` e ne inizia uno nuovo.
 - `~/AIRemove`: il programma, i modelli, i log (`install.log` e `work/last-run.log`).
 
 ## Con un assistente AI (MCP)
@@ -387,7 +388,7 @@ istruzioni in [AGENTS.md](AGENTS.md).
   - Linux: `uninstall.sh` nella cartella `AIRemove`.
 
   La disinstallazione toglie il programma, i modelli e le impostazioni aggiunte a LightCraft e Chromaforge. Le foto, i
-  DNG creati e i progetti `.airemove` restano.
+  DNG creati, i progetti `.airemove` e i tuoi file nella sua cartella restano.
 
 ## Problemi frequenti
 

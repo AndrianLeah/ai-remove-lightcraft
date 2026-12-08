@@ -10,6 +10,7 @@ import re
 import shutil
 import socket
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent  # the install folder: airemove/, models/, work/, venv/
@@ -51,16 +52,42 @@ def config():
         return {}
 
 
+def write_json(path, data, **dump):
+    """path holding data, replaced whole: another program reading it at that moment never sees half of it (it would
+    take it as empty, and its next write would drop every other key). On Windows the replace fails while a reader has
+    the file open: tried again for half a second."""
+    path = Path(path)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, **dump), encoding="utf-8")
+    for i in range(10):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if i == 9:
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(0.05)
+
+
 def save_config(**changes):
     """airemove.json with these keys changed (None: the key removed), the rest as it was; what the Settings window
-    changes after the installation. Written in place, as the installer does: the same file, read again at every use."""
-    cfg = config()
+    changes after the installation. The same file, read again at every use; one that cannot be read is never written
+    over: it holds what the installer set up."""
+    try:
+        cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        cfg = {}
+    except (OSError, ValueError) as e:
+        raise OSError(f"{CONFIG_FILE.name} unreadable, not changed: {e}") from e
+    if not isinstance(cfg, dict):
+        raise OSError(f"{CONFIG_FILE.name} holds no settings object, not changed")
     for k, v in changes.items():
         if v is None:
             cfg.pop(k, None)
         else:
             cfg[k] = v
-    CONFIG_FILE.write_text(json.dumps(cfg, indent=1, ensure_ascii=False), encoding="utf-8")
+    write_json(CONFIG_FILE, cfg, indent=1, ensure_ascii=False)
     return cfg
 
 
