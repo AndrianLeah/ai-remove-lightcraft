@@ -93,16 +93,23 @@ def config(d):
         raise Failed(f"no readable {d / 'airemove.json'}")
 
 
+def win_default(key):
+    """The default value of a key of the current user's registry, "" when there is none."""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+            return str(winreg.QueryValueEx(k, "")[0])
+    except OSError:
+        return ""
+
+
 def project_type(shortcut):
     """What a double-clicked .airemove (a photo's project) opens, as registered for this user, "" when nothing:
     Windows the command, macOS the extensions the app declares, Linux the type's definition and the menu entry's
     MimeType=."""
-    if WIN:
-        cls = "HKCU\\Software\\Classes\\"
-        ext = subprocess.run(["reg", "query", cls + ".airemove", "/ve"], capture_output=True, text=True)
-        cmd = subprocess.run(["reg", "query", cls + "AIRemove.Project\\shell\\open\\command", "/ve"],
-                             capture_output=True, text=True)
-        return cmd.stdout.strip() if "AIRemove.Project" in ext.stdout and cmd.returncode == 0 else ""
+    if WIN:  # read with winreg: reg.exe's output goes through the console's code page, and a path's accent with it
+        ext = win_default(r"Software\Classes\.airemove")
+        return win_default(r"Software\Classes\AIRemove.Project\shell\open\command") if ext == "AIRemove.Project" else ""
     if OS == "macos":
         import plistlib
         plist = Path(shortcut) / "Contents" / "Info.plist"
@@ -119,9 +126,7 @@ def project_icon(shortcut):
     """The icon file .airemove files show, as registered ("" when none): Windows the type's DefaultIcon, macOS the
     document type's .icns in the app, Linux the 48 px one of the icon the type's definition names."""
     if WIN:
-        r = subprocess.run(["reg", "query", "HKCU\\Software\\Classes\\AIRemove.Project\\DefaultIcon", "/ve"],
-                           capture_output=True, text=True)
-        return r.stdout.split("REG_SZ", 1)[1].strip() if r.returncode == 0 and "REG_SZ" in r.stdout else ""
+        return win_default(r"Software\Classes\AIRemove.Project\DefaultIcon")
     if OS == "macos":
         import plistlib
         plist = Path(shortcut) / "Contents" / "Info.plist"
@@ -162,7 +167,7 @@ def check(d):
     pt = project_type(cfg["shortcut"])
     want = {"windows": [str(d / "venv" / "Scripts" / "airemove.exe").lower(), "%1"], "macos": ["airemove"],
             "linux": ["airemove.xml", "mimetype=application/x-airemove-project"]}[OS]
-    expect(all(w in pt.lower() for w in want), f".airemove projects open AI Remove: {pt}")
+    expect(all(w in pt.lower() for w in want), f".airemove projects open AI Remove: {pt!r} (looked for {want!r})")
     ic = project_icon(cfg["shortcut"])
     expect(ic and Path(ic).is_file() and "project" in Path(ic).name, f".airemove files show the project icon: {ic}")
     r = run([sys.executable, ROOT / "tools" / "ci_editor_lock.py"])

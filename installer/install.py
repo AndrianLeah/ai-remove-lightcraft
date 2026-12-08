@@ -1175,7 +1175,7 @@ def status(d):
             rep["check"] = json.loads(txt[txt.index("{"):])
         except ValueError:
             rep["check_output"] = txt[-1000:]
-    print(json.dumps(rep, indent=1, ensure_ascii=False))
+    print(json.dumps(rep, indent=1))  # ASCII (a path's accent as è): read back right whatever the code page
 
 
 def unhook(d, cfg, host=system.LIGHTCRAFT, yes=False):
