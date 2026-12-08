@@ -35,6 +35,7 @@ tifffile`, no model and no app):
 git ls-files -z '*.py' | xargs -0 python3 -m py_compile
 python3 tools/i18n_check.py
 python3 tools/ci_settings.py
+python3 tools/repo_check.py
 shellcheck installer/bootstrap.sh mcp/run_mcp.sh "Install on Mac.command" "Install on Linux.sh"
 python3 -m pytest tests
 ```
