@@ -36,9 +36,10 @@ from i18n import _, _n, N_
 from uitheme import *  # noqa: E402,F401,F403  platform, fonts, colours
 from uimodels import *  # noqa: E402,F401,F403  the models' names, menu and tabs
 from uiwidgets import *  # noqa: E402,F401,F403  the photo view and the widgets
+from progress import JobProgress  # noqa: E402  a generation's progress, the panel's too
 
 
-class App:
+class App(JobProgress):
     def __init__(self, session, args, master=None, on_close=None, start=None):
         """master, on_close: opened from the panel (panel.py), as a second window of its process on the panel's
         Session (prepared already, its models loaded): closing it goes back to the panel (on_close(app)), with what was
@@ -1181,30 +1182,6 @@ class App:
         finally:
             self.root.after(120, self.poll)
 
-    def update_progress(self):
-        j = self.job
-        if j is None:
-            if self.task:
-                self.status.configure(text=f"{self.task}…  {time.time() - self.task_t0:.0f}s")
-            return
-        now = time.time()
-        if j["mode"] == "timed":
-            done = j["base"] + min(0.95, (now - j["t_part"]) / max(j["secs"], 0.1)) * j["secs"]
-        else:
-            done = j["exact"]
-        frac = min(0.99, done / max(j["total"], 0.1))
-        elapsed = now - j["t0"]
-        speed = elapsed / done if done > 0.05 * j["total"] else 1.0
-        eta = max(0, (j["total"] - done) * speed)
-        queued = self.jobs.qsize()
-        self.bar.configure(value=int(frac * 1000))
-        self.status.configure(text=f"{j['label']} · {frac * 100:.0f}% · ~{self.fmt_s(eta)}"
-                                   + (" · " + _n("{n} queued", "{n} queued", queued) if queued else ""))
-
-    @staticmethod
-    def fmt_s(s):
-        return f"{s:.0f} s" if s < 90 else f"{s / 60:.1f} min"
-
     def on_task(self, text):
         self.task, self.task_t0 = text, time.time()
 
@@ -1221,20 +1198,6 @@ class App:
         if label != self.save_task():  # a save is not stopped
             self.stop_btn.pack(side="left", padx=(0, int(10 * self.k)), before=self.status)
         self.update_buttons()
-
-    def on_job_total(self, total):
-        if self.job:
-            self.job["total"] = total
-
-    def on_job_part(self, data):
-        label, base, secs = data
-        if self.job:
-            self.job.update(label=label, mode="timed", base=base, secs=secs, t_part=time.time())
-
-    def on_job_exact(self, data):
-        label, done = data
-        if self.job:
-            self.job.update(label=label, mode="exact", exact=done)
 
     def on_job_end(self, _data):
         if self.jobs.qsize() == 0:

@@ -58,6 +58,7 @@ import airemove as A
 import engines
 import system
 import ui
+from progress import JobProgress
 from i18n import N_, _, _n
 from ui import (ACCENT, ACCENT_HI, BG, BTN, BTN_HI, CARD, CARD_HI, DIM, FG, GREEN, GREEN_HI, LINE, MODEL_NAMES, OFF,
                 PROMPT_MODE, SIDE, TABS, WARN, HintEntry, ModelPicker, Stepper, model_infos, model_meta, tab_of,
@@ -145,12 +146,11 @@ class Tether:
 
 
 # ------------------------------------------------------------------------------------------------ the panel
-class Panel:
-    # the window's own: what each model is best for and not for (its model menu, ModelPicker), the progress shown
-    # from a plan of expected seconds (job_start/part/exact/total events; self.job, self.task, self.bar, self.status)
+class Panel(JobProgress):
+    # the progress shown from a plan of expected seconds (progress.JobProgress: job_start/part/exact/total events;
+    # self.job, self.task, self.bar, self.status), as the window's; and the window's own words for what each model is
+    # best for and not for (its model menu, ModelPicker)
     model_best, model_caveat = ui.App.model_best, ui.App.model_caveat
-    update_progress, fmt_s = ui.App.update_progress, staticmethod(ui.App.fmt_s)
-    on_job_total, on_job_part, on_job_exact = ui.App.on_job_total, ui.App.on_job_part, ui.App.on_job_exact
 
     def __init__(self, args):
         self.args = args
