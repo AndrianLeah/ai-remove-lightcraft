@@ -70,6 +70,44 @@ def write_json(path, data, **dump):
             time.sleep(0.05)
 
 
+def pid_alive(pid):
+    """Whether process pid is still running. Never os.kill(pid, 0) on Windows: there it ends the process."""
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.OpenProcess.restype = wintypes.HANDLE
+        h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return ctypes.get_last_error() == 5  # access denied: it runs, as another user
+        try:
+            code = wintypes.DWORD()
+            return bool(k32.GetExitCodeProcess(h, ctypes.byref(code))) and code.value == 259  # STILL_ACTIVE
+        finally:
+            k32.CloseHandle(h)
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+INSTALL_LOCK = "install.lock"  # in the install folder while an installer runs there: {"pid": its process}
+
+
+def install_running(d):
+    """The process id of another installer running in the install folder d (its install.lock), else None."""
+    try:
+        pid = json.loads((Path(d) / INSTALL_LOCK).read_text(encoding="utf-8")).get("pid")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return pid if pid != os.getpid() and pid_alive(pid) else None
+
+
 def save_config(**changes):
     """airemove.json with these keys changed (None: the key removed), the rest as it was; what the Settings window
     changes after the installation. The same file, read again at every use; one that cannot be read is never written

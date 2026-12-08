@@ -32,7 +32,8 @@ def files(for_os):
         rel = p.relative_to(ROOT)
         if p.is_dir() or set(rel.parts) & SKIP_DIRS or rel.name in other or p.suffix in (".pyc", ".log"):
             continue
-        if rel.name in ("airemove.json", "install-status.json", "desktop.ini") or rel.name.startswith("."):
+        if rel.name in ("airemove.json", "install-status.json", "install.lock", "desktop.ini") or \
+                rel.name.startswith("."):
             continue
         if (rel.parts[:2] == ("assets", "marketing") or p.suffix == ".vectorcraft"
                 or (rel.parts[:3] == ("assets", "icon", "source") and p.suffix == ".png")

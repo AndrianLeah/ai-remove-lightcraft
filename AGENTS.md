@@ -48,7 +48,9 @@ Setup of the server: `mcp/README.md`.
    write a `.cmd` that calls the line above, then run `explorer.exe that.cmd`. The MCP `install` tool does this.
 
    Progress goes to `~/AIRemove/install-status.json` (state, step n/7) and `~/AIRemove/install.log`. It takes 10–60
-   minutes.
+   minutes. One installer at a time per folder (`install.lock`): a second one, or an uninstall, stops at once while
+   the first runs. A status still `running` whose installer is gone (its window closed, a crash) means interrupted
+   (the MCP tool `install_status` says `interrupted`): start the install again.
 6. **After the install**, the user must restart the app (LightCraft, Chromaforge) once. If the status is
    `pending_lightcraft`:
    1. the user closes the app the message names (a Chromaforge never opened yet: the user opens it once, then

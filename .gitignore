@@ -16,6 +16,7 @@ launcher/
 airemove.json
 install.log
 install-status.json
+install.lock
 run-installer.cmd
 .hf-token
 

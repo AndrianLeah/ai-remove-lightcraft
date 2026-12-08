@@ -34,8 +34,8 @@ NEEDED = ["airemove/airemove.py", "airemove/ui.py", "airemove/engines.py", "aire
           "mcp/airemove_mcp.py", "mcp/run_mcp.cmd", "mcp/run_mcp.sh", "README.md", "LICENSE.txt",
           "THIRD-PARTY-NOTICES.md"]
 INSTALL_LEFTOVERS = {"venv", "models", "work", "python", "bin", "launcher", "dist", "__pycache__"}
-LEFTOVER_FILES = {"airemove.json", "install.log", "install-status.json", "run-installer.cmd", "desktop.ini",
-                  "Thumbs.db"}
+LEFTOVER_FILES = {"airemove.json", "install.log", "install-status.json", "install.lock", "run-installer.cmd",
+                  "desktop.ini", "Thumbs.db"}
 EXEC = (".sh", ".command")
 LF_ONLY = EXEC + (".py",)
 CRLF = (".cmd", ".ps1")
