@@ -1,5 +1,6 @@
 # CI. lint: every Python file compiles, the Italian catalog is complete (tools/i18n_check.py), the shell scripts pass
-# shellcheck. install: on real Windows, macOS (Apple silicon) and Linux runners the installer runs the way a user starts
+# shellcheck, the unit tests pass (tests/: pytest, no model and no app, numpy/SciPy/Pillow/tifffile at the installer's
+# versions). install: on real Windows, macOS (Apple silicon) and Linux runners the installer runs the way a user starts
 # it (bootstrap -> uv -> install.py), light: PyTorch for the processor (Metal on the Mac), LaMa only, LightCraft left
 # alone (it is not on the runners). Then the installed app's --check; the installer again with a model the user already
 # has in a folder of their own (--model-dir: LaMa moved into a Hugging Face cache layout, used from there); one removal
@@ -37,6 +38,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
       - name: Python files compile
         run: git ls-files -z '*.py' | xargs -0 python3 -m py_compile
       - name: Translations (tools/i18n_check.py)
@@ -45,6 +49,18 @@ jobs:
         run: python3 tools/ci_settings.py
       - name: shellcheck
         run: shellcheck installer/bootstrap.sh mcp/run_mcp.sh "Install on Mac.command" "Install on Linux.sh"
+      - name: Unit tests (tests/)
+        run: |
+          # numpy, SciPy, Pillow and tifffile at the versions the installer pins (installer/install.py PACKAGES)
+          python - > requirements-tests.txt <<'EOF'
+          import ast, re
+          src = open("installer/install.py", encoding="utf-8").read()
+          pins = ast.literal_eval(re.search(r"^PACKAGES = (\[.*?\])", src, re.S | re.M).group(1))
+          print("\n".join(p for p in pins if p.split("==")[0] in ("numpy", "scipy", "pillow", "tifffile")))
+          EOF
+          cat requirements-tests.txt
+          python -m pip install -q pytest -r requirements-tests.txt
+          python -m pytest -q tests
 
   install:
     name: install (${{ matrix.os }})

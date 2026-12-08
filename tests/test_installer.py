@@ -1,0 +1,105 @@
+"""The installer's work on the apps' settings and on the install folder: a ui.json it cannot use stops nothing, and
+uninstall removes only what an install made. Nothing here touches the computer: the steps that would (the
+registry, the apps' settings, shortcuts) are stand-ins, and every folder is the test's own."""
+import json
+import types
+
+import pytest
+
+import install as I
+import system
+
+
+@pytest.fixture
+def ui_json(tmp_path, monkeypatch):
+    p = tmp_path / "ui.json"
+    monkeypatch.setattr(I, "ui_json", lambda host: p)
+    return p
+
+
+@pytest.mark.parametrize("text", ["[1, 2]", '{"settings": []}', '{"settings": {"keymap": 3}}', "{not json"])
+def test_ui_json_that_holds_no_settings_is_refused(ui_json, text):
+    ui_json.write_text(text)
+    with pytest.raises(ValueError):
+        I.edit_ui_json("ed", host=system.LIGHTCRAFT)
+    assert ui_json.read_text() == text
+
+
+def test_ui_json_set_and_cleared(ui_json):
+    ui_json.write_text(json.dumps({"settings": {"theme": "dark", "keymap": {"other": "Ctrl+K"}}}))
+    assert I.edit_ui_json("C:/AI Remove.exe", host=system.LIGHTCRAFT)
+    st = json.loads(ui_json.read_text())["settings"]
+    assert st["externalEditor"] == "C:/AI Remove.exe" and st["theme"] == "dark"
+    assert st["keymap"] == {"other": "Ctrl+K", I.EDIT_COMMAND: I.SHORTCUT}
+    assert not I.edit_ui_json("", remove=lambda editor: False, host=system.LIGHTCRAFT)  # not ours: left
+    assert I.edit_ui_json("", remove=lambda editor: True, host=system.LIGHTCRAFT)
+    st = json.loads(ui_json.read_text())["settings"]
+    assert st["externalEditor"] == "" and st["keymap"] == {"other": "Ctrl+K"}
+
+
+def test_broken_ui_json_leaves_the_app_pending(ui_json, tmp_path, monkeypatch):
+    monkeypatch.setattr(I, "set_control_port", lambda port, cfg, host: ["set"])
+    monkeypatch.setattr(I, "lc_request", lambda *a, **k: None)
+    monkeypatch.setattr(I, "wait_closed", lambda host, yes: True)
+    ui_json.write_text("[1]")
+    cfg = {}
+    state, msg = I.configure_lightcraft(tmp_path, cfg, "C:/AI Remove.exe", True, system.LIGHTCRAFT)
+    assert state == "pending" and cfg[system.LIGHTCRAFT.key] == "pending" and "ui.json" in msg
+
+
+# ------------------------------------------------------------------------------------------------ uninstall
+@pytest.fixture
+def no_system(tmp_path, monkeypatch):
+    """uninstall's steps outside the install folder, made harmless."""
+    for name in ("unhook", "unset_control_port", "win_project_type", "linux_project_type"):
+        monkeypatch.setattr(I, name, lambda *a, **k: None)
+    monkeypatch.setattr(I, "output", lambda *a, **k: "")
+    monkeypatch.setattr(I, "subprocess", types.SimpleNamespace(Popen=lambda *a, **k: None))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
+
+
+def folder(d, names, git=False):
+    for name in names:
+        p = d / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("x")
+    if git:
+        (d / ".git").mkdir()
+    return d
+
+
+INSTALL = ["airemove.json", "install.log", "venv/python", "models/lama/lama.onnx", "airemove/airemove.py",
+           "README.md", "launcher/l.py", "airemove.json.1234.tmp", "uninstall.sh", "tools/bench.py"]
+
+
+def test_uninstall_refuses_a_folder_that_is_no_install(tmp_path, no_system):
+    d = folder(tmp_path / "Documents", ["thesis.docx", "Photos/IMG_1.CR3", "venv/x"])
+    with pytest.raises(I.Stop):
+        I.uninstall(d, False, True)
+    assert sorted(p.name for p in d.iterdir()) == ["Photos", "thesis.docx", "venv"]
+
+
+def test_uninstall_keeps_the_users_files(tmp_path, no_system):
+    d = folder(tmp_path / "AIRemove", INSTALL + ["my notes.txt", "Photos/IMG_2.CR3"])
+    I.uninstall(d, False, True)
+    assert sorted(p.name for p in d.iterdir()) == ["Photos", "my notes.txt"]
+
+
+def test_uninstall_removes_an_install_folder_whole(tmp_path, no_system):
+    d = folder(tmp_path / "AIRemove", INSTALL)
+    I.uninstall(d, False, True)
+    assert not d.exists()
+
+
+def test_uninstall_keeping_the_models(tmp_path, no_system):
+    d = folder(tmp_path / "AIRemove", INSTALL)
+    I.uninstall(d, True, True)
+    assert [p.name for p in d.iterdir()] == ["models"] and (d / "models" / "lama" / "lama.onnx").exists()
+
+
+def test_uninstall_in_a_clone_keeps_its_code(tmp_path, no_system):
+    d = folder(tmp_path / "clone", INSTALL + ["installer/install.py", "mcp/airemove_mcp.py", "AGENTS.md", "notes.md"],
+               git=True)
+    I.uninstall(d, False, True)
+    assert sorted(p.name for p in d.iterdir()) == [".git", "AGENTS.md", "README.md", "airemove", "installer", "mcp",
+                                                   "notes.md", "tools"]
