@@ -1777,9 +1777,13 @@ class App:
             self.s.get_sam()  # analyses the photo
             self.post("sam_ready")
             threading.Thread(target=self.preload_sdxl, daemon=True).start()
-        except Exception:
+        except Exception as e:
             A.log("ERROR SAM 3:", traceback.format_exc())
-            self.post("error", _("SAM 3 did not start: see {log}", log=A.LOG_FILE))
+            why = (_("SAM 3 did not start: the graphics card has no memory left for it. Select with the Brush, or "
+                     "close the programs using the card and open AI Remove again.") if engines._out_of_memory(e) else
+                   _("SAM 3 did not start: see {log}", log=A.LOG_FILE))
+            self.post("no_sam", why)  # the Brush, Describe off: the window stays usable without it
+            self.post("error", why)
             return
         while True:
             job = self.clicks.get()
@@ -1815,9 +1819,18 @@ class App:
                     A.log(f"refine object {oid} ({len(pts)} points, {labels.count(0)} excluded) -> "
                           f"{int(m.sum())} px in {time.time() - t0:.2f}s")
                     self.post("obj", {"id": oid, "mask": m, "logit": logit, "pts": pts, "labels": labels})
-            except Exception:
+                continue
+            except Exception as e:
                 A.log("ERROR click:", traceback.format_exc())
-                self.post("error", traceback.format_exc(limit=2))
+                if not engines._out_of_memory(e):
+                    self.post("error", traceback.format_exc(limit=2))
+                    continue
+            # out of memory, out of the except: its traceback no longer holds SAM 3's tensors on the card. The other
+            # models stay (a removal may be running): what PyTorch keeps for later is given back
+            engines._free_gpu()
+            self.post("error", _("SAM 3 ran out of graphics memory. AI Remove has freed what it could: try again; if "
+                                 "it happens again, close the programs using the card (games, other AI apps), or "
+                                 "select with the Brush."))
 
     def preload_sdxl(self):
         if os.environ.get("AIREMOVE_TEST_NO_SDXL"):
@@ -1957,15 +1970,18 @@ class App:
         else:
             self.status.configure(text=msg)
 
-    def on_no_sam(self, _data):
-        """No SAM 3 model: selection with the brush (and LightCraft's "Rimuovi" masks) only."""
+    def on_no_sam(self, why):
+        """No SAM 3 model (or it did not start: why): selection with the brush (and LightCraft's "Rimuovi" masks)
+        only."""
         self.tool_btns["sam"].configure(state="disabled")
         self.describe_entry.configure(state="disabled")
         self.describe_btn.configure(state="disabled")
         self.set_tool("brush")
-        self.set_idle_status(_("SAM 3 is not installed: select with the Brush") if self.s.standalone else
-                             _("SAM 3 is not installed: select with the Brush (or with a \"Remove\" mask in {app})",
-                               app=self.s.app))
+        if not why:
+            why = (_("SAM 3 is not installed: select with the Brush") if self.s.standalone else
+                   _("SAM 3 is not installed: select with the Brush (or with a \"Remove\" mask in {app})",
+                     app=self.s.app))
+        self.set_idle_status(why)
 
     def on_models(self, _data):
         self.refresh_models()
