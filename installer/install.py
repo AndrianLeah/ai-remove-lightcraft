@@ -28,6 +28,7 @@ install folder. Standard library only. What it does, in order (each step can be 
 installed, else LightCraft.
 """
 import argparse
+import atexit
 import getpass
 import json
 import os
@@ -114,6 +115,7 @@ class Out:
 
     def attach(self, d):
         d.mkdir(parents=True, exist_ok=True)
+        lock_install(d)  # before the log and the status: another installer's stay its own
         self.log_file = d / "install.log"
         self.status_file = d / "install-status.json"
 
@@ -133,7 +135,7 @@ class Out:
         help): tried again for half a second, then left for the next status — install.log has everything."""
         if self.status_file:
             data = {"state": state, "step": list(self.step), "message": message, "version": VERSION,
-                    "updated": time.strftime("%Y-%m-%d %H:%M:%S"), **extra}
+                    "updated": time.strftime("%Y-%m-%d %H:%M:%S"), "pid": os.getpid(), **extra}
             tmp = self.status_file.with_suffix(".tmp")
             tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
             for __ in range(10):
@@ -190,6 +192,44 @@ def run(cmd, env=None, check=True, quiet=False, cwd=None):
         raise Stop(_("the command failed ({code}): {command} …", code=code, command=" ".join(str(c) for c in cmd[:4]))
                    + "\n" + "\n".join(lines[-15:]))
     return code, "\n".join(lines)
+
+
+def another_install(d, pid):
+    return Stop(_("Another installation is running in {dir} (process {pid}): wait until it ends, or close its window.",
+                  dir=d, pid=pid))
+
+
+def lock_install(d):
+    """install.lock in the install folder d, this installer's (made whole or not at all: two starting at once cannot
+    both have it), or Stop when another installer runs there. A lock its installer left (a closed window, a crash) is
+    taken over. Removed when this installer ends (unlock_install)."""
+    lock = d / system.INSTALL_LOCK
+    for __ in range(3):
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            pid = system.install_running(d)
+            if pid:
+                raise another_install(d, pid)
+            try:
+                lock.unlink()  # its installer is gone
+            except FileNotFoundError:
+                pass
+            continue
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"pid": os.getpid(), "started": time.strftime("%Y-%m-%d %H:%M:%S")}, f)
+        atexit.register(unlock_install, lock)
+        return lock
+    raise another_install(d, system.install_running(d) or "?")
+
+
+def unlock_install(lock):
+    """The lock removed, when it is still this installer's."""
+    try:
+        if json.loads(lock.read_text(encoding="utf-8")).get("pid") == os.getpid():
+            lock.unlink()
+    except (OSError, ValueError, AttributeError):
+        pass
 
 
 def pin_missing(text):
@@ -1214,7 +1254,7 @@ def unhook(d, cfg, host=system.LIGHTCRAFT, yes=False):
 # package where it was installed in the unpacked package) unless the folder is a clone of the repository. Anything
 # else in the folder is the user's and stays
 MADE = {"venv", "python", "bin", "models", "work", "launcher", "airemove.json", "install.log", "install-status.json",
-        "install-status.tmp", "run-installer.cmd", ".hf-token", "Uninstall AI Remove.cmd",
+        "install-status.tmp", "install.lock", "run-installer.cmd", ".hf-token", "Uninstall AI Remove.cmd",
         "Uninstall AI Remove.command", "uninstall.sh", "airemove-flatpak.sh", "60-lightcraft-control.conf"}
 CODE = set(COPY) | {"tools", "CONTRIBUTING.md", "SECURITY.md", "Install on Windows.cmd", "Install on Mac.command",
                     "Install on Linux.sh"}
@@ -1228,6 +1268,8 @@ def made_here(d, item):
 
 
 def uninstall(d, keep_models, yes):
+    if system.install_running(d):
+        raise another_install(d, system.install_running(d))
     if d.exists() and not any((d / f).exists() for f in ("airemove.json", "install-status.json", "install.log")):
         raise Stop(_("{dir} is not an AI Remove installation: nothing was removed", dir=d))
     cfg = read_cfg(d)

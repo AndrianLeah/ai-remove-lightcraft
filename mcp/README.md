@@ -66,7 +66,7 @@ Then ask: *"Install AI Remove for LightCraft and Chromaforge"*. The `install_ai_
 | `ai_remove_guide` | What AI Remove is; how to install, use, troubleshoot, uninstall |
 | `check_system` | GPU, PyTorch build, what each model is for with its size and licence, disk, the state of LightCraft and Chromaforge (`apps`), install self-test; with `model_dirs` ({model: folder}), what those folders hold of the models (read-only) |
 | `install` | Background install, after the user accepted sizes and licences (`accept_licenses: true`); optional `models`, `model_dirs` (models the user already has: used from there, not downloaded), `hf_token`, `install_dir`, `torch`, `apps` (`lightcraft`, `chromaforge`, `both`, `none`: ask the user which) |
-| `install_status` | Progress (step n/7) and the end of the log |
+| `install_status` | Progress (step n/7) and the end of the log; `interrupted` when the installer stopped before the end |
 | `configure_lightcraft` | (Re)apply the integration with LightCraft and/or Chromaforge (`apps`): control channel, external editor, Ctrl/Cmd+Shift+X |
 | `open_ai_remove` | Open the window on the active photo of LightCraft or Chromaforge (`app` picks one), or on `photo_id` |
 | `remove_with_masks` | Headless: fill the photo's "Remove" (or "Rimuovi") masks with `rorem` (the default), `lama`, `flux` or `qwen` (`sdxl` and `osor` still work, `objectclear` runs `osor`; `shadow: true` also takes the object's shadow and reflection; far-apart parts become removals of their own), write the result (a DNG, or a picture's copy in its format); `app` when both apps are open |

@@ -188,6 +188,66 @@ def test_a_models_folder_chosen_in_settings_keeps_everything(tmp_path, monkeypat
     assert len(said) == 1 and str(d / "objectclear") in said[0]
 
 
+# ------------------------------------------------------------------------------------------- one installer at a time
+@pytest.fixture
+def other_process():
+    """A process that runs while the test needs it (another installer), and one that has ended (a crashed one)."""
+    import subprocess
+    import sys
+    alive = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    yield types.SimpleNamespace(alive=alive.pid, gone=gone.pid)
+    alive.kill()
+    alive.wait()
+
+
+def lock_of(d, pid):
+    d.mkdir(parents=True, exist_ok=True)
+    (d / system.INSTALL_LOCK).write_text(json.dumps({"pid": pid}))
+
+
+def test_pid_alive(other_process):
+    import os
+    assert system.pid_alive(os.getpid()) and system.pid_alive(other_process.alive)
+    assert not any(system.pid_alive(p) for p in (other_process.gone, None, 0, -1, True, "123"))
+
+
+def test_a_second_installer_stops_before_touching_anything(tmp_path, other_process):
+    d = tmp_path / "AIRemove"
+    lock_of(d, other_process.alive)
+    (d / "install-status.json").write_text('{"state": "running"}')
+    with pytest.raises(I.Stop):
+        I.lock_install(d)
+    assert json.loads((d / system.INSTALL_LOCK).read_text())["pid"] == other_process.alive
+    assert (d / "install-status.json").read_text() == '{"state": "running"}'
+
+
+def test_a_lock_left_by_a_crashed_installer_is_taken_over(tmp_path, other_process):
+    import os
+    d = tmp_path / "AIRemove"
+    lock_of(d, other_process.gone)
+    lock = I.lock_install(d)
+    assert json.loads(lock.read_text())["pid"] == os.getpid()
+    I.unlock_install(lock)
+    assert not lock.exists()
+
+
+def test_unlock_leaves_another_installers_lock(tmp_path, other_process):
+    d = tmp_path / "AIRemove"
+    lock_of(d, other_process.alive)
+    I.unlock_install(d / system.INSTALL_LOCK)
+    assert (d / system.INSTALL_LOCK).exists()
+
+
+def test_uninstall_waits_for_a_running_install(tmp_path, no_system, other_process):
+    d = folder(tmp_path / "AIRemove", INSTALL)
+    lock_of(d, other_process.alive)
+    with pytest.raises(I.Stop):
+        I.uninstall(d, False, True)
+    assert (d / "venv" / "python").exists()
+
+
 # ------------------------------------------------------------------------------------------- the install's settings
 def test_an_update_reads_the_installs_settings(tmp_path):
     """Run from an unpacked release package, the installer reads the install's airemove.json, not the package's: the

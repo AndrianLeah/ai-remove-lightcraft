@@ -54,3 +54,43 @@ def test_refused_before_the_tool_runs(monkeypatch):
     assert r["isError"] and "torch" in r["content"][0]["text"]
     r = M.handle({"method": "tools/call", "params": {"name": "install", "arguments": ["not", "an", "object"]}})
     assert r["isError"]
+
+
+@pytest.fixture
+def ended_pid():
+    import subprocess
+    import sys
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    p.wait()
+    return p.pid
+
+
+def test_a_status_whose_installer_is_gone_reads_interrupted(tmp_path, ended_pid):
+    import json
+    import os
+    (tmp_path / "install-status.json").write_text(json.dumps({"state": "running", "step": [3, 7], "pid": ended_pid}))
+    assert M.install_status({"install_dir": str(tmp_path)})["status"]["state"] == "interrupted"
+    (tmp_path / "install-status.json").write_text(json.dumps({"state": "running", "pid": os.getpid()}))
+    assert M.install_status({"install_dir": str(tmp_path)})["status"]["state"] == "running"
+    (tmp_path / "install-status.json").write_text(json.dumps({"state": "running"}))  # an older installer's
+    assert M.install_status({"install_dir": str(tmp_path)})["status"]["state"] == "running"
+
+
+def test_no_second_installer_and_no_token_left(tmp_path, monkeypatch):
+    import json
+    import os
+    import subprocess
+    import sys
+    alive = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        (tmp_path / "install.lock").write_text(json.dumps({"pid": alive.pid}))
+        monkeypatch.setattr(M.subprocess, "Popen", lambda *a, **k: pytest.fail("an installer was started"))
+        r = M.install({"accept_licenses": True, "install_dir": str(tmp_path), "hf_token": "hf_FAKE"})
+        assert r["started"] is False and str(alive.pid) in r["error"]
+        assert not (tmp_path / ".hf-token").exists()
+        with pytest.raises(RuntimeError):
+            M._launch_installer(["--configure-lightcraft"], tmp_path)
+    finally:
+        alive.kill()
+        alive.wait()
+    assert os.path.exists(tmp_path / "install.lock")

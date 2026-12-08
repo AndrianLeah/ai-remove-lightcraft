@@ -240,6 +240,9 @@ def _launch_installer(args, d):
     """Start the installer detached. On Windows through Explorer: when this server runs inside a packaged app (the
     Claude desktop app is MSIX), its children see a private copy of AppData — the installer must run outside it so
     LightCraft and the Start menu see what it does. A console window shows the progress."""
+    pid = system.install_running(d)
+    if pid:  # its status and log stay its own
+        raise RuntimeError(f"an installation is already running in {d} (process {pid}): follow it with install_status")
     d.mkdir(parents=True, exist_ok=True)
     st = d / "install-status.json"
     for i in range(10):  # a program reading it refuses the delete for a moment (Windows)
@@ -306,6 +309,10 @@ def install(a):
         return {"started": False, "error": "accept_licenses must be true: first show the user the sizes and the "
                                            "model licences (check_system) and get their OK"}
     d = Path(a.get("install_dir") or install_dir()).expanduser()
+    pid = system.install_running(d)
+    if pid:  # before anything is written there (the token's file)
+        return {"started": False, "error": f"an installation is already running in {d} (process {pid}): follow it "
+                                           f"with install_status"}
     bad = {m: r.get("error") for m, r in check_folders(a.get("model_dirs")).items() if not r["ok"]}
     if bad:  # the installer would stop on them: say it now
         return {"started": False, "error": "model_dirs: " + "; ".join(f"{m}: {e}" for m, e in bad.items())}
@@ -324,6 +331,9 @@ def install_status(a):
             a.get("lines") or 30):])
     except OSError:
         pass
+    if st and st.get("state") == "running" and "pid" in st and not system.pid_alive(st["pid"]):
+        st = dict(st, state="interrupted", message="the installer stopped before the end (its window closed, or it "
+                                                   "crashed): start the install again")
     return {"status": st or {"state": "not started (or starting)"}, "log_tail": tail}
 
 
