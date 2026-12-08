@@ -163,3 +163,26 @@ def test_a_failing_network_stops_the_install_never_the_newest(runs):
     with pytest.raises(I.Stop):
         I.pinned(["pinned"], ["newest"], {}, "newest instead")
     assert runs.calls == ["pinned", "pinned"]
+
+
+# ------------------------------------------------------------------------------------------------ retired models
+def models(d):
+    for f in ("objectclear/unet/model.safetensors", "lama/lama.onnx"):
+        (d / f).parent.mkdir(parents=True, exist_ok=True)
+        (d / f).write_text("x")
+    return d
+
+
+def test_retired_model_removed_from_the_installs_own_models(tmp_path):
+    d = models(tmp_path / "models")
+    I.retire_models(d)
+    assert sorted(p.name for p in d.iterdir()) == ["lama"]
+
+
+def test_a_models_folder_chosen_in_settings_keeps_everything(tmp_path, monkeypatch):
+    said = []
+    monkeypatch.setattr(I.out, "write", said.append)
+    d = models(tmp_path / "ComfyUI models")
+    I.retire_models(d, own=False)
+    assert sorted(p.name for p in d.iterdir()) == ["lama", "objectclear"]
+    assert len(said) == 1 and str(d / "objectclear") in said[0]

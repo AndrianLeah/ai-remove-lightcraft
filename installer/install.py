@@ -329,13 +329,19 @@ def qwen_fits(flavour, gpu):
     return flavour in QWEN_TORCH and ((gpu[2] if gpu else None) or 0) >= QWEN_VRAM
 
 
-def retire_models(models_dir):
+def retire_models(models_dir, own=True):
     """The models AI Remove no longer uses (RETIRED), removed from its own models folder: a link to a folder of the
-    user's own (a junction, a symlink) is unlinked, never followed; hard-linked files lose only this link."""
+    user's own (a junction, a symlink) is unlinked, never followed; hard-linked files lose only this link. In a models
+    folder chosen in Settings (own=False: it may be shared with other programs, which may have a folder of that name)
+    nothing is removed: what could go is said."""
     for model, parts in RETIRED.items():
         for part in parts:
             p = models_dir / part
             if not (p.exists() or p.is_symlink()):
+                continue
+            if not own:
+                out.write("  " + _("{model} is no longer used by AI Remove: if {dir} is its download, you can remove "
+                                   "it (in a models folder you chose, AI Remove removes nothing)", model=model, dir=p))
                 continue
             try:
                 if p.is_symlink() or (hasattr(p, "is_junction") and p.is_junction()):
@@ -1485,7 +1491,7 @@ def main():
     cfg["model_paths"] = {p: f for p, f in cfg["model_paths"].items() if mf.part_ok(p, f)}
     for m, why in failed:
         out.write("  ! " + _("{model} not installed: {why}", model=m, why=why))
-    retire_models(models_dir)
+    retire_models(models_dir, own=models_dir == d / "models")
     cfg["models"] = [m for m in cfg["models"] if m not in RETIRED]
     write_cfg(d, cfg)
 
