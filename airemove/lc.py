@@ -1,6 +1,7 @@
 """The running LightCraft or Chromaforge, through its control channel (LC). Moved out of airemove.py, which still
 offers it."""
 import json
+import select
 import socket
 import threading
 
@@ -13,7 +14,11 @@ class LC:
     """The running LightCraft (or Chromaforge: host), through its control channel: one JSON request per line on
     127.0.0.1:<port>, one reply per line (LightCraft docs/control-protocol.md). Commands go through engine.execute;
     replies are {"ok": true, "result": ...} or {"ok": false, "error": ...}. An app that wants a token (Chromaforge) gets
-    it first on every new connection. One connection, one request at a time (the window's threads share it)."""
+    it first on every new connection. One connection, one request at a time (the window's threads share it).
+    The app closes a connection that has had no request for a while (LightCraft 5 minutes, Chromaforge 15): it sends
+    {"ok": false, "closed": "idle", ...} first, and a request that crosses that notice is never run. The window keeps
+    its connection from reading the photo to saving the result, so a closed one is opened again, and a request that
+    crossed the notice sent again (_request)."""
 
     def __init__(self, port=None, host=None):
         self.host = host or system.LIGHTCRAFT
@@ -67,24 +72,44 @@ class LC:
                 pass
         self._sock, self._buf = None, b""
 
+    def _closed_by_app(self):
+        """Whether the app has closed the connection since its last reply: until the next request it sends nothing
+        but the idle notice before it closes, so anything to read (that notice, the end of the stream) means so."""
+        if self._buf:
+            return True
+        try:
+            return bool(select.select([self._sock], [], [], 0)[0])
+        except (OSError, ValueError):
+            return True
+
     def _request(self, method, params):
-        """One request -> its reply. A connection found closed is reopened once (the request never reached the
-        app then); a timeout is not retried (the app may still be running it)."""
+        """One request -> its reply. A connection the app has closed is opened again first. One found closed while
+        sending is reopened once (the request never reached the app then; Windows says ConnectionAbortedError), and a
+        request that crossed the app's idle notice is sent once more (the app did not run it). A timeout is not
+        retried (the app may still be running it)."""
         for attempt in (0, 1):
             sent = False
             try:
+                if self._sock is not None and self._closed_by_app():
+                    self.close()
                 if self._sock is None:
                     self._connect()
                 self._send(method, params)
                 sent = True
-                return self._reply()
+                reply = self._reply()
+                if isinstance(reply, dict) and reply.get("closed") == "idle":
+                    self.close()
+                    if not attempt:
+                        continue
+                return reply
             except socket.timeout as e:
                 self.close()
                 raise Fail(_("{app} did not answer {command} in time", app=self.name,
                              command=params.get("command", method))) from e
             except (OSError, ValueError) as e:
                 self.close()
-                if attempt or (sent and not isinstance(e, (ConnectionResetError, BrokenPipeError))):
+                if attempt or (sent and not isinstance(e, (ConnectionResetError, ConnectionAbortedError,
+                                                           BrokenPipeError))):
                     raise self._not_running(e) from e
 
     def run(self, cmds):
