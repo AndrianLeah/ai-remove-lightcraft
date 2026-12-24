@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 import model_files
 
@@ -157,13 +158,45 @@ def test_a_stand_in_is_never_published(tmp_path, page):
         assert not (tmp_path / "site").exists()
 
 
-def test_the_published_page_has_no_preview_marks(tmp_path, monkeypatch):
-    """As it will be once the photos are there."""
-    monkeypatch.setattr(build_site, "stand_ins", lambda page: [])
-    build_site.build(tmp_path / "site", publish=True)
+@pytest.fixture(scope="module")
+def published(tmp_path_factory):
+    """The page to put online, as it is once every photo is there."""
+    out = tmp_path_factory.mktemp("online") / "site"
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(build_site, "stand_ins", lambda page: [])
+        build_site.build(out, publish=True)
+    return out
+
+
+def test_the_published_page_has_no_preview_marks(published):
     for folder in build_site.LANGUAGES.values():
-        source = (tmp_path / "site" / folder / "index.html").read_text(encoding="utf-8")
+        source = (published / folder / "index.html").read_text(encoding="utf-8")
         assert "noindex" not in source and "preview" not in source[:200]
+    assert (published / ".nojekyll").is_file()  # GitHub Pages serves the files as they are
+
+
+def test_the_published_page_knows_its_address(published):
+    """Its own address, the other language's, and a picture for shared links, all whole; a preview has none of them."""
+    assert re.fullmatch(r"https://[a-z.]+/(?:[a-z-]+/)?", build_site.ADDRESS)
+    address = {lang: build_site.ADDRESS + folder for lang, folder in build_site.LANGUAGES.items()}
+    for lang, folder in build_site.LANGUAGES.items():
+        page = Page(published / folder / "index.html")
+        links = [a for tag, a in page.tags if tag == "link"]
+        assert [a["href"] for a in links if a["rel"] == "canonical"] == [address[lang]]
+        assert {a["hreflang"]: a["href"] for a in links if a["rel"] == "alternate"} == \
+            {**address, "x-default": address["en"]}
+        said = {a["property"]: a["content"] for tag, a in page.tags if tag == "meta" and "property" in a}
+        assert said["og:url"] == address[lang] and said["og:title"] == build_site.TEXTS[lang]["title"]
+        assert "unofficial" in said["og:title"] or "non ufficiale" in said["og:title"]
+        picture = published / said["og:image"].removeprefix(build_site.ADDRESS)
+        with Image.open(picture) as im:
+            assert (im.format, im.size) == ("JPEG", (1200, 630)) and not im.getexif()
+            assert (said["og:image:width"], said["og:image:height"]) == ("1200", "630")
+        assert picture.stat().st_size < 3e5
+
+
+def test_a_preview_has_no_address(page):
+    assert "canonical" not in page.source and "og:" not in page.source and build_site.ADDRESS not in page.source
 
 
 def test_the_page_and_its_design_are_not_in_the_releases():

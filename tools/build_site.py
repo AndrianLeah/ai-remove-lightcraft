@@ -6,7 +6,12 @@
 
 site/page.html is the page, site/texts/<language>.json its words, site/art/shapes.json where each drawn layer of the
 opening goes (written by site/art/draw.py). Files go out with a piece of their content's hash in the name, so browsers
-can keep them forever, and every address is relative: the page works in any folder. Any Python 3.8+, nothing to install.
+can keep them forever, and every address is relative: the page works in any folder. Only what search engines and shared
+links read (the published page's canonical and og: tags) has the whole address, ADDRESS below. Any Python 3.8+, nothing
+to install.
+
+The page is online from the branch gh-pages, which holds what --publish builds and nothing else (GitHub Pages, "Deploy
+from a branch"): it changes only when a new build is pushed there.
 
 A picture with "Taken" still to be made carries data-stand-in in page.html. To replace it, save the photo as WebP in the
 same widths over site/img/<name>-480, -800, -1200.webp (without its EXIF data), then take data-stand-in away.
@@ -26,6 +31,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SITE, OUT = ROOT / "site", ROOT / "dist" / "site"
 LANGUAGES = {"en": "", "it": "it/"}  # language -> its folder on the site
+ADDRESS = "https://andrianleah.github.io/ai-remove-lightcraft/"  # where the published page is
+SHARE = ("share-{}.jpg", 1200, 630)  # the picture of a shared link: site/img/share-en.jpg, width, height
 PORT = 8765
 
 PHOTO_H = 1600 / 3  # the opening's units: its photo is 800 wide, 0,0 is the photo's top-left corner
@@ -246,6 +253,19 @@ def stand_ins(page):
     return re.findall(r'data-stand-in="([^"]+)"', page)
 
 
+def address_tags(lang, assets):
+    """What search engines and shared links read: whole addresses, so only the published page has them."""
+    t, (share, width, height) = TEXTS[lang], SHARE
+    links = [("canonical", None, LANGUAGES[lang])] + [("alternate", n, f) for n, f in LANGUAGES.items()]
+    links.append(("alternate", "x-default", LANGUAGES["en"]))
+    said = {"og:type": "website", "og:locale": {"en": "en_US", "it": "it_IT"}[lang], "og:url": ADDRESS + LANGUAGES[lang],
+            "og:title": t["title"], "og:description": t["description"],
+            "og:image": f"{ADDRESS}assets/{assets.image(share.format(lang))}", "og:image:width": width, "og:image:height": height}
+    out = [f'<link rel="{rel}"' + (f' hreflang="{n}"' if n else "") + f' href="{ADDRESS}{f}">' for rel, n, f in links]
+    out += [f'<meta property="{k}" content="{html.escape(str(v), quote=True)}">' for k, v in said.items()]
+    return "\n".join(out + ['<meta name="twitter:card" content="summary_large_image">'])
+
+
 def render(lang, assets, publish, css, js):
     up = "../" * LANGUAGES[lang].count("/")
     t, used = TEXTS[lang], set()
@@ -255,7 +275,7 @@ def render(lang, assets, publish, css, js):
 
     words = {"lang": lang, "up": up, "css": f"{up}assets/{css}", "js": f"{up}assets/{js}",
              "tiles": f"{up}assets/{assets.folder('wall')}", "preview": "" if publish else " preview",
-             "robots": "" if publish else '<meta name="robots" content="noindex">'}
+             "address": address_tags(lang, assets) if publish else '<meta name="robots" content="noindex">'}
 
     def fill(m):
         kind, _, rest = m[1].partition(":")
@@ -295,6 +315,8 @@ def build(out=OUT, publish=False):
     for lang, folder in LANGUAGES.items():
         (out / folder).mkdir(exist_ok=True)
         (out / folder / "index.html").write_text(render(lang, assets, publish, css, js), encoding="utf-8", newline="\n")
+    if publish:
+        (out / ".nojekyll").touch()  # GitHub Pages: the files as they are, no Jekyll
     return left
 
 
