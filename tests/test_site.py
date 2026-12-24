@@ -166,7 +166,7 @@ def test_the_published_page_has_no_preview_marks(tmp_path, monkeypatch):
         assert "noindex" not in source and "preview" not in source[:200]
 
 
-def test_the_page_is_not_in_the_releases():
+def test_the_page_and_its_design_are_not_in_the_releases():
     import build_dist
     names = [rel.as_posix() for __, rel in build_dist.files("all")]
-    assert names and not [n for n in names if n.startswith("site/") or n == "tools/build_site.py"]
+    assert names and not [n for n in names if n.startswith(("site/", "design/")) or n == "tools/build_site.py"]
