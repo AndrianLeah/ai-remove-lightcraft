@@ -11,6 +11,7 @@ from PIL import Image
 
 import airemove as A
 import engines
+import selection
 
 H, W = 30, 40
 
@@ -201,7 +202,7 @@ def make_window(s, monkeypatch, **more):
     w.sam_off = w.busy = w.extracting = w.writing = w.describing = w.closed = False
     w.shadow_wait, w.on_close, w.errors = 0, None, []
     w.clicks, w.base_ready = queue.Queue(), threading.Event()
-    w.ops, w.history, w.pending, w.op_seq, w.sel_mask = [], [], {}, 0, None
+    w.sel = selection.Selection()
     w.pending_gen, w.making, w.next_status, w.job, w.cur = set(), None, None, None, None
     w.prompt_mode, w.prompt_text, w.prompt = None, {}, Label()
     w.shadow_found, w.shadow_next, w.sam_ready, w.tool = [], None, True, "sam"

@@ -122,12 +122,13 @@ def test_the_parts_of_a_selection_are_all_made(photo, monkeypatch):
 def test_a_selection_dropped_from_the_queue_comes_back(photo, monkeypatch):
     """Two selections removed one after the other, Stop while the first is made: the second is a selection again."""
     w = rig.make_window(photo, monkeypatch, model_key=lambda: "flux", n_variants=lambda: 1, busy=True)
-    w.ops = ops = [w.new_op("add", photo.init_mask)]
-    w.sel_mask, photo.raw = photo.init_mask, rig.Raw()
+    w.sel.reset(photo.init_mask)
+    w.sel.paint(photo.init_mask.shape)
+    ops, photo.raw = w.sel.ops, rig.Raw()
     w.remove_selection()
-    assert w.ops == []
+    assert w.sel.ops == []
     w.stop_jobs()
-    assert w.jobs.empty() and w.ops == ops
+    assert w.jobs.empty() and w.sel.ops == ops
 
 
 def test_a_shadow_search_dropped_from_the_queue_is_answered(photo, monkeypatch):
