@@ -467,7 +467,7 @@ class Fills:
 
     def refine_model(self):
         """The engine "Full detail" redraws with: FLUX (the most detail), else SDXL; None without a GPU model."""
-        return next((m for m in ("flux", "sdxl") if engines.usable(m)), None)
+        return next((m for m in ("flux", "sdxl") if engines.usable(m, engines.likely_device())), None)
 
     @staticmethod
     def enlarged(r, model, plan=None):
@@ -575,7 +575,7 @@ class Fills:
 
     def shadow_model(self):
         """The model "Includi l'ombra" uses besides SAM 3: OSOR, when it is installed and usable."""
-        return next((m for m in engines.SHADOW_MODELS if engines.usable(m)), None)
+        return next((m for m in engines.SHADOW_MODELS if engines.usable(m, engines.likely_device())), None)
 
     def _shadow_pass(self, model, eng, mask_e, margin, progress=None):
         """The model's effect map over the area around mask_e (side = margin x the object), on the whole sensor
