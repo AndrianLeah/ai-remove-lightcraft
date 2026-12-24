@@ -128,7 +128,7 @@ class Plan:
             # differences lightly denoised from outside the hole only (inside it is still the object)
             s = sub.astype(np.float32)
             w = (~mask).astype(np.float32)
-            d = ndi.gaussian_filter((s - out) * w[..., None], (1.2, 1.2, 0))
+            d = blend.blur((s - out) * w[..., None], 1.2)
             d /= np.maximum(ndi.gaussian_filter(w, 1.2), 1e-3)[..., None]
             out = out + membrane.result().field(d, s)
             a = alpha[..., None]
