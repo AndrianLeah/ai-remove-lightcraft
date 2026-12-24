@@ -122,6 +122,7 @@ def make_panel(monkeypatch):
     p.sessions, p.gens = {}, {}
     p.events, p.jobs, p.overlays = queue.Queue(), queue.Queue(), queue.Queue()
     p.held, p.root, p.status = A.engine_holder(), Root(), Label()
+    p.leftover_looked = True
     p.layout_before, p.overlay_files, p.overlay_shown, p.window_app, p.window = None, [], None, None, None
     p.busy = p.saving = p.closing = False
     p.job = None

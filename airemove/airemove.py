@@ -388,6 +388,35 @@ def harmonize(cand, src, mask, sigma=None):
     return Image.fromarray(np.clip(out, 0, 255).round().astype(np.uint8))
 
 
+def same_file(a, b):
+    """Whether two paths name one file, also through a mapped drive, a junction or a symbolic link (the app may write
+    the folder one way and AI Remove the other)."""
+    if not a or not b:
+        return False
+    if os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b)):
+        return True
+    try:
+        return os.path.samefile(a, b)
+    except OSError:  # one of them is not there
+        return False
+
+
+def refused(lc, steps):
+    """The steps run in the app; those it refused, as (command, error), in the log too."""
+    bad = [(c["command"], r.get("error")) for c, r in zip(steps, lc.run(steps)) if not r.get("ok")]
+    for command, error in bad:
+        log(f"{lc.name} refused {command}: {error}")
+    return bad
+
+
+def must(lc, steps, *needed):
+    """The steps run in the app; Fail when it refuses one of the commands `needed` (any other refusal is only
+    logged)."""
+    for command, error in refused(lc, steps):
+        if command in needed:
+            raise Fail(f"{lc.name}: {command}: {error}")
+
+
 # ------------------------------------------------------------------------------------------------ main steps
 def find_photo(lc, args):
     pid = args.id
@@ -398,10 +427,8 @@ def find_photo(lc, args):
         cands = [i for i in cands if i]
         pid = cands[0] if cands else None
         if raw_arg and len(cands) > 1:  # launched by LightCraft on a file: take the selected photo with that path
-            want = os.path.normcase(os.path.abspath(raw_arg))
             for i in cands[:50]:
-                p = (lc.one("photo.inspect", {"id": i}).get("source") or {}).get("path", "")
-                if p and os.path.normcase(os.path.abspath(p)) == want:
+                if same_file((lc.one("photo.inspect", {"id": i}).get("source") or {}).get("path"), raw_arg):
                     pid = i
                     break
     if not pid:
@@ -410,7 +437,7 @@ def find_photo(lc, args):
     info = lc.one("photo.inspect", {"id": pid})
     src = Path((info.get("source") or {}).get("path", ""))
     if (raw_arg and Path(raw_arg).suffix.lower() in (".tif", ".tiff", ".psd")
-            and os.path.normcase(os.path.abspath(raw_arg)) != os.path.normcase(os.path.abspath(src))):
+            and not same_file(raw_arg, src)):
         # a copy LightCraft made for "Edit In" (a TIFF original is the photo's own file, and opens)
         raise Fail(_("{app} passed a TIFF/PSD copy: for AI Remove use\nPhoto > Edit In > \"Open Original in Other "
                      "Editor (RAW, no copy)\".\n(The copy {file} can be deleted from the library.)", app=lc.name,
@@ -458,14 +485,13 @@ def put_back(lc, steps):
     without its crop and its lens corrections, its masks darker)."""
     for __ in range(2):
         try:
-            bad = [r for c, r in zip(steps, lc.run(steps))
-                   if not r.get("ok") and c["command"] in ("develop.merge", "mask.adjust")]
+            bad = [error for command, error in refused(lc, steps) if command in ("develop.merge", "mask.adjust")]
         except Fail as e:
-            bad = [{"error": str(e).splitlines()[0]}]
+            bad = [str(e).splitlines()[0]]
         if not bad:
             return
     raise Fail(_("{app} did not put the photo back as it was ({error}). Undo the steps named \"AI Remove\" in its "
-                 "History.", app=lc.name, error=bad[0].get("error")))
+                 "History.", app=lc.name, error=bad[0]))
 
 
 @not_cut
@@ -831,13 +857,13 @@ def open_source(path):
 def selected_file(lc, paths):
     """The one of paths the app has selected, its active photo's first, else None. The app passes the selected photos'
     files to its external editor: LightCraft one, Chromaforge all of them in one command."""
-    want = {os.path.normcase(os.path.abspath(p)): p for p in paths}
     sel = lc.state().get("selection") or {}
     for i in ([sel.get("active")] + list(sel.get("ids") or []))[:50]:
         if i:
             p = (lc.one("photo.inspect", {"id": i}).get("source") or {}).get("path", "")
-            if p and os.path.normcase(os.path.abspath(p)) in want:
-                return want[os.path.normcase(os.path.abspath(p))]
+            found = next((want for want in paths if same_file(p, want)), None)
+            if found is not None:
+                return found
     return None
 
 
@@ -1174,7 +1200,7 @@ def import_stacked(lc, pid, info, out_path, drop=()):
              {"command": "develop.copy", "params": {"groups": ALL_GROUPS}},
              {"command": "library.select", "params": {"ids": [nid], "active": nid}},
              {"command": "develop.paste", "params": {}}]
-    lc.run(steps)
+    must(lc, steps, "develop.copy", "develop.paste")  # else the result would show the photo undeveloped
     new = lc.one("photo.inspect", {"id": nid})
     dels = [{"command": "mask.delete", "params": {"id": m["id"]}} for m in new["develop"]["masks"]
             if m.get("name", "").strip().lower().startswith(MASK_PREFIXES) or m.get("name") in drop]
@@ -1185,9 +1211,9 @@ def import_stacked(lc, pid, info, out_path, drop=()):
         meta.append({"command": "photo.rate", "params": {"rating": info["rating"], "ids": [nid]}})
     if info.get("flag") == "pick":
         meta.append({"command": "photo.pick", "params": {"ids": [nid]}})
-    lc.run([{"command": "library.select", "params": {"ids": [nid], "active": nid}}] + dels + meta +
-           [{"command": "stack.group", "params": {"ids": [pid, nid], "top": nid, "collapsed": False}},
-            {"command": "library.select", "params": {"ids": [nid], "active": nid}}])
+    refused(lc, [{"command": "library.select", "params": {"ids": [nid], "active": nid}}] + dels + meta +
+            [{"command": "stack.group", "params": {"ids": [pid, nid], "top": nid, "collapsed": False}},
+             {"command": "library.select", "params": {"ids": [nid], "active": nid}}])
     return nid
 
 
@@ -1443,6 +1469,7 @@ class Session:
         self._area_lock = threading.RLock()  # the working sensor data and the areas rendered from it
         self._work_cfa, self._work_key = None, None
         self.dng_path, self.dng_id, self.restored = None, None, None
+        self.project_rev = None  # the project's version this Session read or wrote last (project.save)
         self.safe, self.written = {}, {}  # picks(): when the photo was read or last saved; in the result written here
         # the panel draws over the app's view, which has the photo's lens corrections: the photo is exported with them
         # too (work/lens.png, for the optics in lens_optics) and the warp measured from it (LensWarp, kept in lens)
@@ -1499,6 +1526,7 @@ class Session:
             self.adopt_legacy()
             return
         meta, items = res
+        self.project_rev = meta.get("rev")
         bw, bh = self.base.size
         for e, sel, area, variants, light in items:
             if sel.shape != (bh, bw):  # base.png came out at another size: same frame, rescale the selection
@@ -1539,8 +1567,7 @@ class Session:
         d = meta.get("dng") or {}
         self.dng_path = self.result_named(d.get("path"))
         if self.dng_path is not None:  # its id in the app only for the file it was made from (not a copied folder's)
-            same = os.path.normcase(os.path.abspath(d["path"])) == os.path.normcase(os.path.abspath(self.dng_path))
-            self.dng_id = d.get("id") if same else None
+            self.dng_id = d.get("id") if same_file(d["path"], self.dng_path) else None
         self.restored = meta
         log(f"project reopened: {len(self.removals)} removals, saved {meta.get('saved')}"
             + (f", result {self.dng_path.name}" if self.dng_path else ""))
@@ -1722,7 +1749,7 @@ class Session:
                 p = self.lc.one("photo.inspect", {"id": i}).get("source", {}).get("path", "")
             except Fail:
                 continue
-            if p and os.path.normcase(os.path.abspath(p)) == os.path.normcase(str(path.resolve())):
+            if same_file(p, path):
                 return i
         return None
 
@@ -1741,8 +1768,13 @@ class Session:
     def save_project(self):
         with self._proj_lock:
             try:
-                project.save(self)
+                other = project.save(self)
                 self.project_error = None
+                if other is not None:  # the photo is open in another window or panel too, which saved meanwhile
+                    log(f"project changed by another AI Remove: that version kept as {other.name}")
+                    if self.on_project_error is not None:
+                        self.on_project_error(_("This photo's removals were changed in another AI Remove window too: "
+                                                "that version is kept as {file}", file=other.name))
             except Exception as e:  # the removals stay in memory, and the next change saves again
                 log(f"ERROR saving the project: {e!r}")
                 if repr(e) != self.project_error and self.on_project_error is not None:
@@ -2659,18 +2691,20 @@ class Session:
         suffix = ".dng" if isinstance(self.raw, RawDNG) else self.src_path.suffix
         out = (self.dng_path if update else
                unique_path(self.src_path.with_name(f"{self.src_path.stem}-AIRemove{suffix}")))
-        tmp = out.with_name(out.stem + ".tmp" + out.suffix)
-        self.raw.write_cfa(str(tmp), cfa, [r.box for r in rs])
-        if isinstance(self.raw, RawDNG):  # the app's DNG export has no EXIF: the original's, back in (exifcopy)
-            try:
-                log(f"EXIF from {self.src_path.name}: " + exifcopy.copy_exif(self.src_path, tmp))
-            except Exception as e:  # the metadata never costs the save
-                log(f"EXIF not copied from {self.src_path.name}: {e!r}")
+        tmp = out.with_name(f"{out.stem}.{os.getpid()}.tmp{out.suffix}")  # this process's, as the project's
         try:
-            os.replace(tmp, out)
-        except PermissionError:
-            tmp.unlink(missing_ok=True)
-            raise Fail(_("{file} is locked by another program: close it and save again.", file=out.name))
+            self.raw.write_cfa(str(tmp), cfa, [r.box for r in rs])
+            if isinstance(self.raw, RawDNG):  # the app's DNG export has no EXIF: the original's, back in (exifcopy)
+                try:
+                    log(f"EXIF from {self.src_path.name}: " + exifcopy.copy_exif(self.src_path, tmp))
+                except Exception as e:  # the metadata never costs the save
+                    log(f"EXIF not copied from {self.src_path.name}: {e!r}")
+            try:
+                system.replace_file(tmp, out)
+            except PermissionError:
+                raise Fail(_("{file} is locked by another program: close it and save again.", file=out.name))
+        finally:
+            tmp.unlink(missing_ok=True)  # left only when the save failed
         noise = (f" | rumore sensore var={self.raw.cached_noise()[0]:.2f}*S+{self.raw.cached_noise()[1]:.0f}"
                  if isinstance(self.raw, RawDNG) else "")
         log(f"{'updated' if update else 'written'} {out} | removals: "
@@ -2698,13 +2732,12 @@ class Session:
         if update and self.dng_id:
             try:
                 inf = self.lc.one("photo.inspect", {"id": self.dng_id})
-                same = os.path.normcase(os.path.abspath(inf["source"]["path"])) == os.path.normcase(str(out.resolve()))
-                nid = self.dng_id if same and not inf.get("deleted") else None
+                nid = self.dng_id if same_file(inf["source"]["path"], out) and not inf.get("deleted") else None
             except Fail:
                 nid = None
         if nid is not None:
-            self.lc.run([{"command": "photo.reload", "params": {"ids": [nid]}},
-                         {"command": "library.select", "params": {"ids": [nid], "active": nid}}])
+            must(self.lc, [{"command": "photo.reload", "params": {"ids": [nid]}},
+                           {"command": "library.select", "params": {"ids": [nid], "active": nid}}], "photo.reload")
             log(f"reloaded in {self.lc.name} (id {nid})")
         else:
             nid = import_stacked(self.lc, self.pid, self.info, out, drop=drop)

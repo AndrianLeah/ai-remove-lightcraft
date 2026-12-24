@@ -15,10 +15,15 @@ import io
 import json
 import os
 import time
+import uuid
 import zipfile
 
 import numpy as np
 from PIL import Image
+
+import system
+from errors import Fail
+from i18n import _
 
 VERSION = 1
 
@@ -50,9 +55,12 @@ def _variant_bytes(r, label, im):
 
 
 def save(s):
-    """Write the session's project (all live removals) next to the raw; atomic (temp file + replace)."""
+    """Write the session's project (all live removals) next to the raw; atomic (temp file + replace). A project that
+    is not the one this session read or wrote last (the photo open in another AI Remove too) is not written over: it
+    is set aside first, and its new path returned (else None)."""
     p = path_for(s.src_path)
-    meta = {"app": "AI Remove", "version": VERSION,
+    rev = uuid.uuid4().hex  # each saved version has its own: how the next save knows the file is still this one
+    meta = {"app": "AI Remove", "version": VERSION, "rev": rev,
             "raw": {"name": s.src_path.name, "size": s.src_path.stat().st_size},
             "base_size": list(s.base.size), "orientation": [int(s.t[0]), bool(s.t[1])],
             "dng": {"path": str(s.dng_path) if s.dng_path else None, "id": s.dng_id},
@@ -102,16 +110,43 @@ def save(s):
             z.writestr("project.json", json.dumps(meta, indent=1))
             for name, data in files.items():
                 z.writestr(name, data)
-        os.replace(tmp, p)
+        other = None
+        if _rev(p) not in (None, getattr(s, "project_rev", None)):
+            other = _free_bak(p)
+            system.replace_file(p, other)
+        system.replace_file(tmp, p)
     finally:
         tmp.unlink(missing_ok=True)  # left only when the save failed
-    return p
+    s.project_rev = rev
+    return other
+
+
+def _rev(p):
+    """The version of the project saved at p; None without one (no file, not a project, saved by AI Remove 1.9 or
+    earlier)."""
+    try:
+        with zipfile.ZipFile(p) as z:
+            return json.loads(z.read("project.json")).get("rev")
+    except (FileNotFoundError, zipfile.BadZipFile, KeyError, ValueError, AttributeError):
+        return None
 
 
 def load(raw_path, log=print):
     """(meta, [(entry, selection, area, [(label, PIL image, png bytes, hole or None)], light)]) or None if there is no
     usable project. light: a reflection removal's (its variants' picture and bytes are None: the session rebuilds
-    them), else None."""
+    them), else None. A project another program holds is waited for, a second at most, then said (Fail): taken for
+    none, the photo's next save would write over it."""
+    for i in range(20):
+        try:
+            return _load(raw_path, log)
+        except PermissionError as e:
+            err = e
+            time.sleep(0.05)
+    raise Fail(_("{file} holds this photo's removals and could not be opened ({error}): close the program that uses "
+                 "it, then open the photo again.", file=path_for(raw_path).name, error=err))
+
+
+def _load(raw_path, log):
     p = path_for(raw_path)
     if not p.exists():
         return None
@@ -140,21 +175,27 @@ def load(raw_path, log=print):
                     vs.append((v["label"], Image.open(io.BytesIO(b)).convert("RGB"), b, hole))
                 out.append((e, sel, area, vs, light))
         return meta, out
-    except PermissionError as err:  # in use this moment (another AI Remove replacing it): nothing to set aside
-        log(f"project {p.name} unreadable ({type(err).__name__}): ignored")
-        return None
+    except PermissionError:  # in use this moment (another AI Remove replacing it): load tries again
+        raise
     except Exception as err:  # broken, cut short or not a project: never a crash on opening the photo
         return _set_aside(p, f"unreadable ({type(err).__name__})", log)
 
 
+def _free_bak(p):
+    """The first name free for a project set aside: IMG_1.CR3.airemove -> IMG_1.CR3.airemove.bak, then .bak-2..."""
+    return next(b for b in (p.with_name(p.name + (".bak" if n == 1 else f".bak-{n}")) for n in range(1, 1000))
+                if not b.exists())
+
+
 def _set_aside(p, why, log):
     """A project that cannot be used here is kept under another name, never written over by the next save: its
-    removals are not lost (IMG_1.CR3.airemove -> IMG_1.CR3.airemove.bak, then .bak-2...). None, as load's answer."""
-    bak = next(b for b in (p.with_name(p.name + (".bak" if n == 1 else f".bak-{n}")) for n in range(1, 1000))
-               if not b.exists())
+    removals are not lost. None, as load's answer; where it cannot be renamed, the photo does not open (Fail)."""
+    bak = _free_bak(p)
     try:
-        os.replace(p, bak)
-        log(f"project {p.name} {why}: kept as {bak.name}, a new one starts")
+        system.replace_file(p, bak)
     except OSError as e:
-        log(f"project {p.name} {why}, not set aside ({e}): ignored")
+        log(f"project {p.name} {why}, not set aside: {e!r}")
+        raise Fail(_("{file} is not a project AI Remove can use for this photo, and it could not be renamed "
+                     "({error}): move it elsewhere, then open the photo again.", file=p.name, error=e)) from e
+    log(f"project {p.name} {why}: kept as {bak.name}, a new one starts")
     return None

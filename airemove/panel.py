@@ -40,6 +40,7 @@ window[:closed] · wshot:n · wtab:<tab> · wback · wmenu · shot:n · pshot:n 
 import json
 import os
 import queue
+import re
 import secrets
 import socket
 import sys
@@ -147,6 +148,12 @@ class Tether:
 
 # ------------------------------------------------------------------------------------------------ the panel
 LEAVE_WAIT = 5.0  # closing: seconds given to the app to take its Layout Image setting back
+NO_LAYOUT = {"path": "", "show": False, "opacity": 1, "matte": 0}
+
+
+def own_layout(image):
+    """Whether the app's Layout Image is a picture a panel drew (overlay_png's names), not one the user chose."""
+    return re.fullmatch(r"on-photo-\d+\.png", re.split(r"[\\/]", (image or {}).get("path") or "")[-1]) is not None
 
 
 class Panel(JobProgress):
@@ -180,6 +187,7 @@ class Panel(JobProgress):
         # what the app's own setting was before (put back when it is taken away), its files
         self.overlays = queue.Queue()
         self.layout_before, self.overlay_files, self.overlay_n = None, [], 0
+        self.leftover_looked = False  # clear_leftover: once
         self.overlay_shown = None  # what is on the photo now
         self.overlay_problem = None  # why the variants cannot be drawn on this photo (overlay_png), said under them
         self.original_held = False  # ◐ Original (or \) held: the photo in the app as it is
@@ -1376,8 +1384,9 @@ class Panel(JobProgress):
 
     def put_layout(self, path):
         if self.layout_before is None:  # the app's own setting, put back by take_layout
-            self.layout_before = ((self.lc.call("ui.inspect").get("ui") or {}).get("layoutImage")
-                                  or {"path": "", "show": False, "opacity": 1, "matte": 0})
+            now = (self.lc.call("ui.inspect").get("ui") or {}).get("layoutImage")
+            self.layout_before = now if now and not own_layout(now) else dict(NO_LAYOUT)
+            self.leftover_looked = True
         self.lc.call("ui.set", {"layoutImage": {"path": str(path), "show": True, "opacity": 1, "matte": 0}})
         self.drop_overlay_files(keep=1)
 
@@ -1385,7 +1394,18 @@ class Panel(JobProgress):
         if self.layout_before is not None:
             self.lc.call("ui.set", {"layoutImage": self.layout_before})
             self.layout_before = None
+        elif not self.leftover_looked:
+            self.clear_leftover()
         self.drop_overlay_files()
+
+    def clear_leftover(self):
+        """The app keeps its Layout Image: a panel that ended without taking its own away (the PC turned off) left it
+        there, and it would lie over every photo."""
+        now = (self.lc.call("ui.inspect").get("ui") or {}).get("layoutImage")
+        if own_layout(now):
+            self.lc.call("ui.set", {"layoutImage": dict(NO_LAYOUT)})
+            A.log("panel: an earlier panel's picture taken off the app's view")
+        self.leftover_looked = True
 
     def drop_overlay_files(self, keep=0):
         while len(self.overlay_files) > keep:
