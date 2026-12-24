@@ -18,24 +18,31 @@ CLIP_AT = 0.98  # a CFA value at or above this fraction of WhiteLevel (above bla
 WHITE_RAMP = (0.90, 0.98)  # fill_region: fill pixels from this fraction of the clipped white's level up become clipped
 
 
-def _rat(v):
-    v = list(v)
-    if len(v) and isinstance(v[0], (int, np.integer)) and len(v) % 2 == 0 and all(x != 0 for x in v[1::2]):
-        return np.array([v[i] / v[i + 1] for i in range(0, len(v), 2)], float)
-    return np.array(v, float)
+def _numbers(tag):
+    """A tag's values as floats: pairs (numerator, denominator) where the file types them as fractions."""
+    v = np.atleast_1d(np.asarray(tag.value, float))
+    if int(tag.dtype) in (5, 10):  # RATIONAL, SRATIONAL
+        return v[::2] / np.where(v[1::2] == 0, 1.0, v[1::2])
+    return v
 
 
 class RawDNG:
     def __init__(self, path):
         self.path = path
         self.tf = tifffile.TiffFile(path)
+        try:
+            self._read()
+        except BaseException:  # refused: on Windows a file left open cannot be moved or replaced
+            self.tf.close()
+            raise
+
+    def _read(self):
         p = self.page = self.tf.pages[0]
         if p.photometric != 32803 or p.compression != 1 or p.is_tiled:
             raise ValueError("needs an uncompressed raw CFA DNG (LightCraft export with dngCompression=uncompressed)")
         tg = p.tags
         self.cfa = p.asarray()
-        bl = tg[50714].value
-        self.black = _rat(bl if isinstance(bl, (tuple, list)) else (bl,))
+        self.black = _numbers(tg[50714])
         pd = tg[33421].value if 33421 in tg else (2, 2)  # CFARepeatPatternDim: 2x2 Bayer, 6x6 X-Trans
         self.pdim = (int(pd[0]), int(pd[1]))
         if self.pdim not in ((2, 2), (6, 6)):
@@ -49,11 +56,10 @@ class RawDNG:
             self.black = np.tile(self.black.reshape(dim), (self.pdim[0] // dim[0], self.pdim[1] // dim[1]))
         else:
             self.black = np.resize(self.black, self.pdim)
-        wl = tg[50717].value
-        self.white = float(wl[0] if isinstance(wl, (tuple, list)) else wl)
-        self.neutral = _rat(tg[50728].value)
-        self.fm = _rat(tg[50964].value).reshape(3, 3) if 50964 in tg else None
-        self.cm = _rat(tg[50721].value).reshape(3, 3)
+        self.white = float(_numbers(tg[50717])[0])
+        self.neutral = _numbers(tg[50728])
+        self.fm = _numbers(tg[50964]).reshape(3, 3) if 50964 in tg else None
+        self.cm = _numbers(tg[50721]).reshape(3, 3)
         self.active = tuple(tg[50829].value) if 50829 in tg else (0, 0) + self.cfa.shape
         top, left = self.active[:2]
         o = tuple(tg[50719].value) if 50719 in tg else (0, 0)

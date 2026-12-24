@@ -888,15 +888,10 @@ class App(JobProgress):
             self.post("base")
             if self.on_close is None:  # opened from the panel: it asked already
                 threading.Thread(target=lambda: self.post("update", A.update_available()), daemon=True).start()
-        except A.Fail as e:
-            A.log("ERROR:", e)
+        except Exception as e:
+            A.log("ERROR:", e if isinstance(e, A.Fail) else traceback.format_exc())
             self.base_ready.set()
-            self.post("fatal", str(e))
-            return
-        except Exception:
-            A.log("ERROR:", traceback.format_exc())
-            self.base_ready.set()
-            self.post("fatal", traceback.format_exc(limit=3))
+            self.post("fatal", A.in_words(e))
             return
         while True:
             job = self.jobs.get()
@@ -959,8 +954,7 @@ class App(JobProgress):
                 self.next_status = _("Stopped: the variants already made are kept")
             except Exception as e:
                 A.log("ERROR:", traceback.format_exc())
-                self.post("save_error" if job[0] == "save" else "error",
-                          str(e) if isinstance(e, A.Fail) else traceback.format_exc(limit=3))
+                self.post("save_error" if job[0] == "save" else "error", A.in_words(e))
             finally:
                 self.making = None
                 self.post("job_end")
@@ -1152,7 +1146,7 @@ class App(JobProgress):
             except Exception as e:
                 A.log("ERROR click:", traceback.format_exc())
                 if not engines._out_of_memory(e):
-                    self.post("error", traceback.format_exc(limit=2))
+                    self.post("error", A.in_words(e))
                     continue
             finally:
                 if job[0] == "shadows":  # answered whatever happened: on_shadow waits for both finders
@@ -1185,10 +1179,10 @@ class App(JobProgress):
                     break
                 try:
                     getattr(self, "on_" + kind)(data)
-                except Exception:  # one event's error stops neither the others nor this loop: shown, logged
+                except Exception as e:  # one event's error stops neither the others nor this loop: shown, logged
                     A.log(f"ERROR on_{kind}:", traceback.format_exc())
                     if kind != "error":
-                        self.post("error", traceback.format_exc(limit=2))
+                        self.post("error", A.in_words(e))
             self.update_progress()
             self.panel.fit()  # the side panel's content may have grown or shrunk (a description shown, a note...)
             self.fit_status()
@@ -1425,7 +1419,7 @@ class App(JobProgress):
         else:
             msg = (_("{file} updated in {app}", file=out.name, app=self.s.app) if updated else
                    _("{file} created and stacked on the original in {app}", file=out.name, app=self.s.app))
-        self.set_idle_status(msg + glyphs(" ✓"))
+        self.set_idle_status(msg + glyphs(" ✓") + self.s.left_out_note())
         self.update_buttons()
         if getattr(self, "open_after_save", None) is not None:
             self.root.after(800, lambda: self.open_now(self.open_after_save))
@@ -1472,7 +1466,8 @@ class App(JobProgress):
     def on_error(self, msg):
         self.describing = False
         self.update_buttons()
-        messagebox.showerror("AI Remove", msg, parent=self.root)
+        # after this event: the message is a loop of its own, and would hold the next events and the progress
+        self.root.after(1, lambda: messagebox.showerror("AI Remove", msg, parent=self.root))
 
     def on_save_error(self, msg):
         """The save itself failed: the only error that ends it. What was to follow it (closing, another photo) does

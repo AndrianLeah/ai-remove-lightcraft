@@ -20,7 +20,7 @@ def window():
     app.post = lambda kind, data=None: app.events.put((kind, data))
     app.on_boom = lambda data: 1 / 0
     app.on_fine = lambda data: app.seen.append(data)
-    app.on_error = lambda data: app.seen.append(("error", data.splitlines()[-1]))
+    app.on_error = lambda data: app.seen.append(("error", data))
     return app, rounds
 
 
@@ -30,7 +30,8 @@ def test_window_shows_the_error_and_goes_on():
     app.post("fine", 1)
     ui.App.poll(app)
     assert rounds == [120]
-    assert app.seen == [1, ("error", "ZeroDivisionError: division by zero")]
+    assert app.seen[0] == 1 and app.seen[1][0] == "error"
+    assert "ZeroDivisionError: division by zero" in app.seen[1][1]
     app.post("fine", 2)
     ui.App.poll(app)
     assert rounds == [120, 120] and app.seen[-1] == 2

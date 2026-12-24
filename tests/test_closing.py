@@ -174,6 +174,7 @@ def test_the_window_waits_for_the_project_being_saved(monkeypatch, exits, tmp_pa
 def test_an_error_elsewhere_does_not_end_a_save(monkeypatch):
     w = rig.make_window(rig.photo(monkeypatch), monkeypatch, writing=True, quit_after_save=True)
     w.on_error("SAM 3 ran out of graphics memory")
+    w.root.turn(until=lambda: w.errors)
     assert w.writing and w.quit_after_save and w.errors
 
 
@@ -199,6 +200,7 @@ def failing_save(monkeypatch, **more):
 
 def test_a_failed_save_closes_nothing_later(monkeypatch):
     w = failing_save(monkeypatch, quit_after_save=True, open_after_save="other.jpg")
+    w.root.turn(until=lambda: w.errors)
     assert w.errors == ["disk full"] and not w.writing
     assert not w.quit_after_save and w.open_after_save is None
 

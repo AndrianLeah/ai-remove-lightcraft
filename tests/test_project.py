@@ -127,6 +127,17 @@ def locked_reads(monkeypatch, times):
     monkeypatch.setattr(project.time, "sleep", lambda s: None)
 
 
+def test_a_project_whose_areas_are_not_this_photos_is_set_aside(photo):
+    """The same photo read by another app may come with other borders: its areas would land elsewhere, or fall."""
+    r = removal(np.random.default_rng(1))
+    s = session(photo, [r])
+    project.save(s)
+    y0, y1, x0, x1 = r.box
+    assert len(project.load(photo, frame=(y1, x1))[1]) == 1
+    assert project.load(photo, frame=(y1 - 1, x1)) is None
+    assert project.path_for(photo).with_name(photo.name + ".airemove.bak").exists()
+
+
 def test_a_project_in_use_for_a_moment_is_read(photo, monkeypatch):
     project.save(session(photo, [removal(np.random.default_rng(4))]))
     locked_reads(monkeypatch, 2)

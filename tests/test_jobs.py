@@ -1,6 +1,8 @@
 """What Stop, an error or a full graphics card leave behind: nothing asked for is lost without a word, and nothing
 stays blocked."""
 
+import types
+
 import numpy as np
 import pytest
 
@@ -45,6 +47,38 @@ def test_a_variant_that_was_not_made_is_not_counted(photo, error, told, had):
     with pytest.raises(told):
         photo.run_model(r, "flux", "")
     assert r.counts == ({"flux": had} if had else {}) and r.holes == {}
+
+
+@pytest.mark.parametrize("step", ["refine", "find_shadow"])
+def test_a_full_card_is_said_and_freed_in_every_step(photo, monkeypatch, step):
+    freed = []
+
+    def full(*a, **k):
+        raise OutOfMemory()
+
+    photo.free_engines, photo.get_engine = lambda *a: freed.append(True), full
+    photo.refine_model, photo.shadow_model = lambda: "flux", lambda: "osor"
+    photo.can_refine, photo.tile_plan = lambda r: True, lambda *a, **k: "a plan"
+    with pytest.raises(A.Fail) as e:
+        getattr(photo, step)(photo.new_removal(photo.init_mask) if step == "refine" else photo.init_mask)
+    assert freed and "memory" in str(e.value)
+
+
+def test_a_full_disk_does_not_stop_a_removal(photo, monkeypatch, tmp_path):
+    """The two pictures of an area in the work folder are only for comparing."""
+    r = photo.new_removal(photo.init_mask)
+    r.box, r.reg_mask, r.reflection = (0, 1, 0, 1), np.ones((1, 1), bool), False
+    photo.work = tmp_path
+    photo.raw = types.SimpleNamespace(render=lambda box, gain, cfa: (np.zeros((1, 1, 3)), 1.0))
+    photo.working_cfa = photo._masks = photo._place = lambda *a: None
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(A.Image.Image, "save", full)
+    r.mask_img = A.Image.new("L", (1, 1))
+    A.Session._init_area(photo, r)
+    assert r.src.size == (1, 1)
 
 
 # ------------------------------------------------------------------------------------------------ the window
@@ -283,3 +317,24 @@ def test_photos_seen_before_do_not_stay_in_memory(pan, monkeypatch):
     assert {k[0] for k in pan.gens} == set(pan.sessions)
 
 
+
+
+# ------------------------------------------------------------------------------------------------ what is said
+def test_an_unforeseen_error_is_said_in_words(photo, monkeypatch):
+    """One line, with where the details are: a traceback says nothing to who reads it."""
+    w = rig.make_window(photo, monkeypatch, busy=True)
+    w.plan_parts = lambda *a: 1 / 0
+    said = [d for k, d in work(w, ("split", photo.init_mask, None, None, [])) if k == "error"]
+    assert len(said) == 1 and "ZeroDivisionError" in said[0]
+    assert "Traceback" not in said[0] and str(A.LOG_FILE) in said[0]
+
+
+def test_the_window_goes_on_behind_an_error(photo, monkeypatch):
+    """The message is a loop of its own: events and progress wait for nobody."""
+    w = rig.make_window(photo, monkeypatch, update_progress=lambda: None, fit_status=lambda: None,
+                        panel=types.SimpleNamespace(fit=lambda: None))
+    w.post("error", "something")
+    w.poll()
+    assert w.errors == [] and w.poll in w.root.later  # the next events are already on their way
+    w.root.turn(until=lambda: w.errors)
+    assert w.errors == ["something"]

@@ -131,14 +131,15 @@ def _rev(p):
         return None
 
 
-def load(raw_path, log=print):
+def load(raw_path, log=print, frame=None):
     """(meta, [(entry, selection, area, [(label, PIL image, png bytes, hole or None)], light)]) or None if there is no
     usable project. light: a reflection removal's (its variants' picture and bytes are None: the session rebuilds
-    them), else None. A project another program holds is waited for, a second at most, then said (Fail): taken for
-    none, the photo's next save would write over it."""
+    them), else None. frame: the height and width of the photo's data, which every area must be inside (another app may
+    read the same photo with other borders). A project another program holds is waited for, a second at most, then said
+    (Fail): taken for none, the photo's next save would write over it."""
     for i in range(20):
         try:
-            return _load(raw_path, log)
+            return _load(raw_path, log, frame)
         except PermissionError as e:
             err = e
             time.sleep(0.05)
@@ -146,7 +147,7 @@ def load(raw_path, log=print):
                  "it, then open the photo again.", file=path_for(raw_path).name, error=err))
 
 
-def _load(raw_path, log):
+def _load(raw_path, log, frame):
     p = path_for(raw_path)
     if not p.exists():
         return None
@@ -160,6 +161,10 @@ def _load(raw_path, log):
             for e in meta["removals"]:
                 sel = np.asarray(Image.open(io.BytesIO(z.read(f"r{e['id']}/selection.png"))).convert("L")) > 127
                 area = np.asarray(Image.open(io.BytesIO(z.read(f"r{e['id']}/area.png"))).convert("L")) > 127
+                y0, y1, x0, x1 = e["box"]
+                if frame and not (0 <= y0 < y1 <= frame[0] and 0 <= x0 < x1 <= frame[1]
+                                  and area.shape == (y1 - y0, x1 - x0)):
+                    raise ValueError(f"area {e['box']} is not in this photo, {frame}")
                 light = None
                 if e.get("reflection"):
                     with np.load(io.BytesIO(z.read(e["reflection"]))) as f:
@@ -178,7 +183,7 @@ def _load(raw_path, log):
     except PermissionError:  # in use this moment (another AI Remove replacing it): load tries again
         raise
     except Exception as err:  # broken, cut short or not a project: never a crash on opening the photo
-        return _set_aside(p, f"unreadable ({type(err).__name__})", log)
+        return _set_aside(p, f"unreadable ({type(err).__name__}: {err})", log)
 
 
 def _free_bak(p):

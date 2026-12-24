@@ -144,6 +144,9 @@ class Card:
     def free_engines(self):
         self.freed.append(True)
 
+    def on_card(self, *a):
+        return A.Session.on_card(self, *a)
+
 
 def test_out_of_memory_frees_the_card_and_says_what_to_do():
     s = Card(RuntimeError("HIP out of memory. Tried to allocate 2.00 GiB"))

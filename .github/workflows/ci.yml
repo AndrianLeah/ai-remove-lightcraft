@@ -54,12 +54,12 @@ jobs:
         run: shellcheck installer/bootstrap.sh mcp/run_mcp.sh "Install on Mac.command" "Install on Linux.sh"
       - name: Unit tests (tests/)
         run: |
-          # numpy, SciPy, Pillow and tifffile at the versions the installer pins (installer/install.py PACKAGES)
+          # the picture and number libraries at the versions the installer pins (installer/install.py PACKAGES)
           python - > requirements-tests.txt <<'EOF'
           import ast, re
           src = open("installer/install.py", encoding="utf-8").read()
           pins = ast.literal_eval(re.search(r"^PACKAGES = (\[.*?\])", src, re.S | re.M).group(1))
-          print("\n".join(p for p in pins if p.split("==")[0] in ("numpy", "scipy", "pillow", "tifffile")))
+          print("\n".join(p for p in pins if p.split("==")[0] in ("numpy", "scipy", "pillow", "tifffile", "imagecodecs")))
           EOF
           cat requirements-tests.txt
           python -m pip install -q pytest -r requirements-tests.txt

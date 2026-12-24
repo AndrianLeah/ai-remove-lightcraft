@@ -23,7 +23,7 @@ import numpy as np
 import tifffile
 from PIL import Image, JpegImagePlugin, PngImagePlugin
 
-from i18n import _
+from i18n import _, _n
 
 FORMATS = {".jpg": "JPEG", ".jpeg": "JPEG", ".jpe": "JPEG", ".png": "PNG", ".tif": "TIFF", ".tiff": "TIFF",
            ".webp": "WebP", ".heic": "HEIC", ".heif": "HEIC", ".avif": "AVIF"}
@@ -35,6 +35,10 @@ TIFF_KEEP = (271, 272, 274, 315, 33432, 700, 33723, 34675)
 ORIENT = {2: Image.Transpose.FLIP_LEFT_RIGHT, 3: Image.Transpose.ROTATE_180, 4: Image.Transpose.FLIP_TOP_BOTTOM,
           5: Image.Transpose.TRANSPOSE, 6: Image.Transpose.ROTATE_270, 7: Image.Transpose.TRANSVERSE,
           8: Image.Transpose.ROTATE_90}  # EXIF orientation -> what turns the stored picture upright
+
+
+MOST_MP = 400  # megapixels: more would need several GB for each copy AI Remove works on
+Image.MAX_IMAGE_PIXELS = None  # Pillow refuses 179 megapixels and more (panoramas): that limit is MOST_MP here
 
 
 class Unsupported(ValueError):
@@ -63,12 +67,16 @@ def heif_available():
 
 
 def exif_without_thumbnail(data):
-    """The EXIF block written again by Pillow: the same tags, without the embedded thumbnail (IFD1)."""
+    """The EXIF block written again by Pillow: the same tags, without the embedded thumbnail (IFD1). None without one,
+    or when it is damaged (Pillow raises many kinds of error then, SyntaxError among them)."""
     if not data:
         return None
-    ex = Image.Exif()
-    ex.load(data)
-    return ex.tobytes()
+    try:
+        ex = Image.Exif()
+        ex.load(data)
+        return ex.tobytes()
+    except Exception:
+        return None
 
 
 def webp_lossless(path):
@@ -90,6 +98,7 @@ class ImageFile:
         if self.format_name is None:
             raise Unsupported(_("{file} is not a picture AI Remove can open.", file=Path(path).name))
         self.alpha, self.gray, self.meta = None, False, {}
+        self.left_out = []  # what the file has and the result will not, in words
         if self.format_name == "TIFF":
             rgb = self._read_tiff()
         else:
@@ -104,21 +113,31 @@ class ImageFile:
         if self.format_name == "HEIC" and not heif_available():
             raise Unsupported(_("{file}: HEIC pictures need pillow-heif, which this install does not have. Run the "
                                 "AI Remove installer again to add it.", file=name))
-        if self.format_name == "PNG" and self._png_16bit_colour():
-            raise Unsupported(_("{file} is a 16-bit colour PNG, which AI Remove cannot keep at 16 bits yet: save it "
-                                "as a 16-bit TIFF and open that.", file=name))
+        if self.format_name == "PNG" and self._png_cut_to_8bit():
+            raise Unsupported(_("{file} is a 16-bit PNG with colours or transparency, which AI Remove cannot keep at 16 "
+                                "bits yet: save it as a 16-bit TIFF and open that.", file=name))
         with Image.open(self.path) as im:  # read whole, then closed: Windows would not let it be replaced while open
             if getattr(im, "n_frames", 1) > 1 and im.format not in ("MPO", "HEIF"):
                 raise Unsupported(_("{file} is animated: AI Remove works on still pictures.", file=name))
+            self._check_size(im.width, im.height)
+            if im.format == "MPO" and im.n_frames > 1:
+                self.left_out.append(_("the second picture in the file (its HDR gain map, or a 3D pair)"))
             im.load()
             self._keep_meta(im)
             return self._pixels(im, name)
+
+    def _check_size(self, w, h):
+        if w * h > MOST_MP * 1e6:
+            raise Unsupported(_("{file} has {mp} megapixels: AI Remove works on pictures up to {most}. Save a smaller "
+                                "copy and open that.", file=Path(self.path).name, mp=round(w * h / 1e6), most=MOST_MP))
 
     def _keep_meta(self, im):
         """What the result is written with: its metadata, and how a JPEG or a WebP was coded."""
         info = im.info
         self.meta = {"exif": exif_without_thumbnail(info.get("exif")), "icc_profile": info.get("icc_profile"),
                      "xmp": info.get("xmp"), "dpi": info.get("dpi")}
+        if info.get("exif") and self.meta["exif"] is None:
+            self.left_out.append(_("its EXIF data, which is damaged"))
         if self.format_name == "JPEG":
             self.meta.update(qtables=getattr(im, "quantization", None), subsampling=JpegImagePlugin.get_sampling(im),
                              progressive=bool(info.get("progressive")), comment=info.get("comment"))
@@ -146,17 +165,28 @@ class ImageFile:
         raise Unsupported(_("{file}: its colours are stored as {mode}, which AI Remove cannot work on: save it as RGB "
                             "and open that.", file=name, mode=mode))
 
-    def _png_16bit_colour(self):
-        """PNG header: bit depth 16 with colour (Pillow would read it as 8 bits)."""
+    def _png_cut_to_8bit(self):
+        """PNG header: bit depth 16 with colours or transparency (Pillow would read it as 8 bits)."""
         with open(self.path, "rb") as f:
             head = f.read(26)
-        return head[24] == 16 and head[25] in (2, 6)
+        return head[24] == 16 and head[25] in (2, 4, 6)
 
     def _read_tiff(self):
         name = Path(self.path).name
         with tifffile.TiffFile(self.path) as tf:
             p = tf.pages[0]
-            a = p.asarray()
+            self._check_size(p.imagewidth, p.imagelength)
+            try:
+                a = p.asarray()
+            except ValueError as e:
+                if "imagecodecs" not in str(e):
+                    raise
+                raise Unsupported(_("{file} is a TIFF compressed as {kind}, which this install cannot read. Run the AI "
+                                    "Remove installer again to add what it needs, or save the picture without "
+                                    "compression.", file=name, kind=getattr(p.compression, "name", p.compression))) from e
+            more = sum(1 for q in tf.pages[1:] if not q.is_reduced)  # a smaller copy of the first is no loss
+            if more:
+                self.left_out.append(_n("its other page", "its other {n} pages", more))
             if p.photometric not in (1, 2) or a.dtype not in (np.uint8, np.uint16):
                 raise Unsupported(_("{file}: its colours are stored as {mode}, which AI Remove cannot work on: save it "
                                     "as RGB and open that.", file=name, mode=f"{p.photometric.name} {a.dtype}"))

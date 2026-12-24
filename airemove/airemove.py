@@ -49,7 +49,8 @@ usage: airemove.py [PHOTO…] [--app A] [--id PHOTO_ID] [--variants N]   a photo
                                                              set-up, the models' folders
 A: lightcraft | chromaforge
 """
-import argparse, base64, collections, functools, json, os, re, shutil, socket, subprocess, sys, threading, time, traceback, zlib
+import argparse, base64, collections, functools, glob, json, os, re, shutil, socket, subprocess, sys, threading, time
+import traceback, zlib
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter
@@ -374,20 +375,6 @@ def split_into_masks(lc, pid, mask, parts):
     return ids
 
 
-def harmonize(cand, src, mask, sigma=None):
-    """Remove the low-frequency colour/brightness offset between a fill and the photo around the mask edge
-    (SDXL's VAE shifts tones a little), so the patch does not show as a lighter/darker block."""
-    c = np.asarray(cand).astype(np.float64)
-    s = np.asarray(src).astype(np.float64)
-    sigma = sigma or max(12.0, 0.03 * mask.shape[0])
-    ring = (grow(mask, int(sigma)) & ~mask).astype(np.float64)
-    w = ndi.gaussian_filter(ring, sigma)
-    off = np.stack([ndi.gaussian_filter((s[..., i] - c[..., i]) * ring, sigma) for i in range(3)], -1)
-    off = off / np.maximum(w, 1e-4)[..., None]
-    out = np.where(mask[..., None], c + off, c)
-    return Image.fromarray(np.clip(out, 0, 255).round().astype(np.uint8))
-
-
 def same_file(a, b):
     """Whether two paths name one file, also through a mapped drive, a junction or a symbolic link (the app may write
     the folder one way and AI Remove the other)."""
@@ -415,6 +402,27 @@ def must(lc, steps, *needed):
     for command, error in refused(lc, steps):
         if command in needed:
             raise Fail(f"{lc.name}: {command}: {error}")
+
+
+def in_words(e):
+    """What to tell of an error, in a line or two: a Fail's own words, else what it is and where its details are."""
+    if isinstance(e, Fail):
+        return str(e)
+    return _("Something went wrong: {error}\nThe details are in {log}", error=f"{type(e).__name__}: {e}", log=LOG_FILE)
+
+
+def original_of(result, paths):
+    """Of paths, the original of a result (<stem>-AIRemove[-N].<ext>), or None: the photo of that stem — of several, the
+    one whose own result it is: a picture's has its extension, a RAW's is a .dng (IMG_9.heic, .jpg and .png side by
+    side, a RAW with its JPEG)."""
+    result = Path(result)
+    m = re.match(r"(.+)-AIRemove(?:-\d+)?$", result.stem)
+    if not m:
+        return None
+    exts = imagefile.EXTS if imagefile.format_of(result) else RAW_EXTS
+    found = [p for p in paths if Path(p).stem == m.group(1) and Path(p).suffix.lower() in exts]
+    own = [p for p in found if Path(p).suffix.lower() == result.suffix.lower()]
+    return (own or found or [None])[0]
 
 
 # ------------------------------------------------------------------------------------------------ main steps
@@ -445,15 +453,12 @@ def find_photo(lc, args):
     m = re.match(r"(.+)-AIRemove(?:-\d+)?$", src.stem)
     if m and (src.suffix.lower() == ".dng" or imagefile.format_of(src)):
         # launched on a result: work on its original (the project lives there)
-        found = None
+        stack = {}
         for i in ((info.get("stack") or {}).get("photos") or []):
-            if i == pid:
-                continue
-            oi = lc.one("photo.inspect", {"id": i})
-            op = Path((oi.get("source") or {}).get("path", ""))
-            if op.stem == m.group(1) and oi.get("kind") in ("raw", "image"):
-                found = (i, oi)
-                break
+            oi = lc.one("photo.inspect", {"id": i}) if i != pid else {}
+            if oi.get("kind") in ("raw", "image"):
+                stack[(oi.get("source") or {}).get("path", "")] = (i, oi)
+        found = stack.get(original_of(src, stack))
         if found is None:
             raise Fail(_("{file} is an AI Remove result but its stack has no original ({stem}): open AI Remove "
                          "on the original photo.", file=src.name, stem=m.group(1)))
@@ -786,9 +791,7 @@ def standalone_info(path):
     m = re.match(r"(.+)-AIRemove(?:-\d+)?$", path.stem)
     picture = imagefile.format_of(path) is not None
     if m and (path.suffix.lower() == ".dng" or picture):
-        exts = imagefile.EXTS if picture else RAW_EXTS  # a picture's result is a picture, a RAW's is a DNG
-        orig = next((p for p in sorted(path.parent.iterdir())
-                     if p.stem == m.group(1) and p.suffix.lower() in exts and p.is_file()), None)
+        orig = original_of(path, [p for p in sorted(path.parent.iterdir()) if p.is_file()])
         if orig is None:
             raise Fail(_("{file} is an AI Remove result, but its original ({stem}) is not next to it: open the "
                          "original photo.", file=path.name, stem=m.group(1)))
@@ -1267,17 +1270,21 @@ def expected(key):
         return float(DEFAULT_TIMES.get(key, 10))
 
 
+_kept_lock = threading.Lock()  # timings.json and settings.json: read, changed and written by one thread at a time
+
+
 def measured(key, seconds):
-    try:
-        d = json.loads(TIMINGS.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        d = {}
-    old = d.get(key)
-    d[key] = round(seconds if old is None else 0.5 * old + 0.5 * seconds, 1)
-    try:
-        system.write_json(TIMINGS, d, indent=1)  # whole: the window, the panel and --auto all write it
-    except OSError:
-        pass
+    with _kept_lock:
+        try:
+            d = json.loads(TIMINGS.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            d = {}
+        old = d.get(key)
+        d[key] = round(seconds if old is None else 0.5 * old + 0.5 * seconds, 1)
+        try:
+            system.write_json(TIMINGS, d, indent=1)  # whole: the window, the panel and --auto all write it
+        except OSError:
+            pass
 
 
 SETTINGS = ROOT / "work" / "settings.json"
@@ -1292,16 +1299,17 @@ def setting(key, default=None):
 
 
 def remember(key, value):
-    try:
-        d = json.loads(SETTINGS.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        d = {}
-    if d.get(key) != value:
-        d[key] = value
+    with _kept_lock:
         try:
-            system.write_json(SETTINGS, d, indent=1)  # whole: the window, the panel and --auto all write it
-        except OSError:
-            pass
+            d = json.loads(SETTINGS.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            d = {}
+        if d.get(key) != value:
+            d[key] = value
+            try:
+                system.write_json(SETTINGS, d, indent=1)  # whole: the window, the panel and --auto all write it
+            except OSError:
+                pass
 
 
 UPDATE_EVERY = 24 * 3600  # s: GitHub is asked about a new version at most this often
@@ -1523,7 +1531,7 @@ class Session:
     def restore(self):
         """Reopen the photo's project: every removal with its variants and choice, as it was left. Without a project,
         a result made before projects existed (<stem>-AIRemove*.dng) is adopted."""
-        res = project.load(self.src_path, log)
+        res = project.load(self.src_path, log, self.raw.cfa.shape[:2])
         if res is None:
             self.adopt_legacy()
             return
@@ -1625,7 +1633,7 @@ class Session:
         RAWs only: pictures came after projects."""
         if not isinstance(self.raw, RawDNG):
             return
-        cands = sorted(self.src_path.parent.glob(f"{self.src_path.stem}-AIRemove*.dng"),
+        cands = sorted(self.src_path.parent.glob(f"{glob.escape(self.src_path.stem)}-AIRemove*.dng"),
                        key=lambda p: p.stat().st_mtime, reverse=True)
         cands = [p for p in cands if re.fullmatch(rf"{re.escape(self.src_path.stem)}-AIRemove(-\d+)?", p.stem)]
         if not cands:
@@ -1674,7 +1682,8 @@ class Session:
     def _work_areas(self):
         """Areas saved by earlier runs on this photo: (src path, mask path, [(label, variant path)])."""
         out = []
-        for d in sorted((ROOT / "work").glob(f"{self.src_path.stem}-*"), key=lambda p: p.stat().st_mtime, reverse=True):
+        for d in sorted((ROOT / "work").glob(f"{glob.escape(self.src_path.stem)}-*"), key=lambda p: p.stat().st_mtime,
+                        reverse=True):
             for srcp in sorted(d.glob("r*_src.png")):
                 rid = srcp.name.split("_")[0]
                 maskp = d / f"{rid}_mask.png"
@@ -1940,8 +1949,11 @@ class Session:
             r.membrane = None
             self._place(r)
         # for adopting results made before projects existed (_work_areas); quick PNG: they are only read back
-        r.src.save(self.work / f"r{r.id}_src.png", compress_level=1)
-        r.mask_img.save(self.work / f"r{r.id}_mask.png", compress_level=1)
+        try:
+            r.src.save(self.work / f"r{r.id}_src.png", compress_level=1)
+            r.mask_img.save(self.work / f"r{r.id}_mask.png", compress_level=1)
+        except OSError as e:  # a full disk: the removal does not need them
+            log(f"#{r.id}: its area not kept in the work folder ({e})")
 
     def _masks(self, r):
         """r's hole as an image and its feathered alpha (render space), and the chosen fill on its area."""
@@ -2142,20 +2154,28 @@ class Session:
             r.holes.pop(f"{MODELS[model]} {k + 1}", None)
         try:
             self.check_stop()
-            return self._run_model(r, model, prompt, step)
-        except Stopped:
+            return self.on_card(model, f"#{r.id}: {MODELS[model]} {k + 1}",
+                                lambda: self._run_model(r, model, prompt, step))
+        except BaseException:
             not_made()
+            raise
+
+    def on_card(self, model, what, work):
+        """work(), which runs `model` on the graphics card. Stopped: what it left there is given back. Out of its
+        memory: the models are taken off it, and Fail says what to do."""
+        try:
+            return work()
+        except Stopped:
             engines._free_gpu()
-            log(f"#{r.id}: stopped, {MODELS[model]} {k + 1} dropped")
+            log(f"{what}: stopped")
             raise
         except Exception as e:
-            not_made()
             if not engines._out_of_memory(e):
                 raise
             oom = (str(e).splitlines() or [type(e).__name__])[0][:160]
         # out of the except: its traceback no longer holds the step's tensors on the card
         self.free_engines()
-        log(f"#{r.id}: out of video memory in {MODELS[model]} {k + 1} ({oom}): the models are off the card")
+        log(f"{what}: out of video memory ({oom}): the models are off the card")
         raise Fail(_("The graphics card ran out of memory for {model}. AI Remove has freed it: try again, or first "
                      "close the programs using the card (games, other AI apps), or choose LaMa, which needs the "
                      "least.", model=MODELS[model]))
@@ -2570,6 +2590,9 @@ class Session:
         plan = self.tile_plan(r, model, label, refine=True) if self.can_refine(r) else None
         if plan is None:
             return None
+        return self.on_card(model, f"#{r.id}: Full detail", lambda: self._refine(r, model, label, plan, prompt, progress))
+
+    def _refine(self, r, model, label, plan, prompt, progress):
         eng = self.get_engine(model)
         if model == "flux":
             eng.embeddings(f"{prompt}, {engines.DEFAULT_PROMPT}" if prompt else engines.DEFAULT_PROMPT, log)
@@ -2577,12 +2600,7 @@ class Session:
         mask_img, __, __ = self.hole(r, label)
         src = Image.composite(r.candidates[r.chosen][1], r.src, mask_img)
         seed = self.seed + 97 * r.id + 5000 + len(r.candidates)
-        try:
-            raw = self._tiled(r, model, eng, plan, prompt, seed, progress, src=src, strength=REFINE_STRENGTH)
-        except Stopped:
-            engines._free_gpu()
-            log(f"#{r.id}: Full detail stopped")
-            raise
+        raw = self._tiled(r, model, eng, plan, prompt, seed, progress, src=src, strength=REFINE_STRENGTH)
         hole = r.holes.get(label)
         if hole is None:
             im = blend.seamless(raw, r.src, r.reg_mask, r.membrane, seed=seed, texture=self.texture(r, model, plan))
@@ -2651,7 +2669,8 @@ class Session:
         if model is None:
             raise Fail(_("OSOR is not installed: it finds the shadow (see the installer)"))
         parts = split_selection(mask_e, self.base_scale) if parts is None else parts
-        found = [m for m in (self._shadow_of(model, p, progress, margin) for p in parts) if m is not None]
+        found = [m for m in self.on_card(model, "shadow", lambda: [self._shadow_of(model, p, progress, margin)
+                                                                   for p in parts]) if m is not None]
         if not found:
             return None
         m = np.logical_or.reduce(found) & ~mask_e  # one part's shadow is never another part
@@ -2695,6 +2714,11 @@ class Session:
         return m if m.any() else None
 
     # -------------------------------------------------------------- output
+    def left_out_note(self):
+        """What the photo's file has and its result does not (ImageFile.left_out), to add to "saved"; "" if nothing."""
+        lost = getattr(self.raw, "left_out", None)
+        return " · " + _("without {what}", what=", ".join(lost)) if lost else ""
+
     @property
     def out_format(self):
         """What the result is: 'DNG' for a RAW, else the picture's own format ('JPEG', 'PNG', ...)."""
@@ -2962,20 +2986,22 @@ def run():
     code = 1
     try:
         code = main() or 0
-    except Fail as e:
-        log("ERROR:", e)
+    except Exception as e:
+        said = in_words(e)  # any error: or the window would just not open, and --auto's caller get no answer
+        if isinstance(e, Fail):
+            log("ERROR:", e)
+        else:
+            log("ERROR:", traceback.format_exc())
+            traceback.print_exc()
         if "--auto" in sys.argv or "--check" in sys.argv:  # no window: the caller reads stdout
-            print(json.dumps({"ok": False, "error": str(e)}), flush=True)  # ASCII, as --check's
+            print(json.dumps({"ok": False, "error": said}), flush=True)  # ASCII, as --check's
         else:
             try:
                 import tkinter as tk
                 from tkinter import messagebox
-                r = tk.Tk(); r.withdraw(); messagebox.showerror("AI Remove", str(e)); r.destroy()
+                r = tk.Tk(); r.withdraw(); messagebox.showerror("AI Remove", said); r.destroy()
             except Exception:
                 pass
-    except Exception:
-        log("ERROR:", traceback.format_exc())
-        traceback.print_exc()
     # never through the normal shutdown once torch has touched the GPU: ROCm can hang in it (system.hard_exit)
     system.hard_exit(code)
 

@@ -22,13 +22,18 @@ FIRST_IFD_TAGS = (306, 315, 33432)  # DateTime, Artist, Copyright: the first IFD
 SKIP = {MAKER_NOTE, INTEROP_IFD, EXIF_IFD, GPS_IFD}
 
 
+MARKS = (b"IIRO", b"IIRS", b"MMOR", b"IIU\x00")  # TIFF but for these four bytes: Olympus ORF, Panasonic RW2
+
+
 class Tiff:
-    """A classic TIFF stream (b"II*\\0" or b"MM\\0*") in a bytes object, from offset `base`."""
+    """A classic TIFF stream (b"II*\\0" or b"MM\\0*", or a camera maker's own mark: MARKS) in a bytes object, from
+    offset `base`."""
 
     def __init__(self, data, base=0):
         self.data, self.base = data, base
         self.order = {b"II": "<", b"MM": ">"}.get(data[base:base + 2])
-        if self.order is None or struct.unpack(self.order + "H", data[base + 2:base + 4])[0] != 42:
+        if self.order is None or (data[base:base + 4] not in MARKS
+                                  and struct.unpack(self.order + "H", data[base + 2:base + 4])[0] != 42):
             raise ValueError("not a classic TIFF stream")
 
     def u32(self, off):
@@ -93,7 +98,7 @@ def _boxes(data, start, end):
 
 def read_exif(data):
     """The original's metadata: {"order", "first", "exif", "gps"} (values in that byte order), or None."""
-    if data[:4] in (b"II*\x00", b"MM\x00*"):
+    if data[:4] in (b"II*\x00", b"MM\x00*") + MARKS:
         t = Tiff(data)
         first, exif, gps = _from_tiff(t)
         return {"order": t.order, "first": first, "exif": exif, "gps": gps} if exif else None

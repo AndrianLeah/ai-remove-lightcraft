@@ -984,20 +984,18 @@ class Panel(JobProgress):
                     self.events.put(("progress", (_("{file} updated in {app}", file=out.name, app=self.host.name)
                                                   if updated else
                                                   _("{file} created and stacked on the original in {app}",
-                                                    file=out.name, app=self.host.name)) + ui.glyphs(" ✓")))
+                                                    file=out.name, app=self.host.name)) + ui.glyphs(" ✓")
+                                     + s.left_out_note()))
                 elif job[0] == "window":
                     self.prepare_window(*job[1:])
                 elif job[0] == "split":
                     self.run_split(*job[1:])
             except A.Stopped:
                 self.events.put(("progress", _("Stopped: the variants already made are kept")))
-            except A.Fail as e:
-                self.events.put(("error", str(e)))
             except Exception as e:
-                A.log("panel ERROR:", repr(e))
-                import traceback
-                A.log(traceback.format_exc())
-                self.events.put(("error", f"{type(e).__name__}: {e}"))
+                if not isinstance(e, A.Fail):
+                    A.log("panel ERROR:", traceback.format_exc())
+                self.events.put(("error", A.in_words(e)))
             finally:
                 if job[0] == "save":
                     self.saving = False
