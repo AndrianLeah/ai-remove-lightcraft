@@ -530,8 +530,8 @@ TOOLS = [
      {"type": "object", "properties": {"lines": {"type": "integer"}, "install_dir": {"type": "string"}}},
      install_status, True),
     ("configure_lightcraft", "(Re)apply the integration with LightCraft and/or Chromaforge (apps): control channel, "
-                             "AI Remove as external editor, Ctrl/Cmd+Shift+X. If the app is running and not "
-                             "reachable, the user must close it first.",
+                             "AI Remove as external editor, Ctrl/Cmd+Shift+X, its entries in Chromaforge's Edit In "
+                             "menu. If the app is running and not reachable, the user must close it first.",
      {"type": "object", "properties": {"apps": APPS}}, configure_lightcraft, False),
     ("open_ai_remove", "Open the AI Remove window on the active photo of LightCraft or Chromaforge (or photo_id).",
      {"type": "object", "properties": {"photo_id": {"type": "integer"}, "app": APP}}, open_ai_remove, False),

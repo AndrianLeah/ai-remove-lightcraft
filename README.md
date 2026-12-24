@@ -131,6 +131,8 @@ takes reflections away using the app's own masks, without leaving the app.
 - **Full window** opens AI Remove's window on the same photo. It has the same removals and variants, and the models
   are already loaded. Use it for what the panel doesn't do: SAM 3 clicks, the brush, Describe, *Include the shadow*,
   *Split into parts*. **Back to the panel** returns with what you did there.
+- **From Chromaforge's menu too.** From version 26.48.1 on, *Photo > Edit In > AI Remove* has **Remove…** and
+  **Remove reflections…**: they open the panel (or the window) on that tab, or bring the open one to it.
 - **Prefer the window?** In the window, the language button at the top right (`EN ▾`) has *Ctrl+Shift+X in
   LightCraft opens the panel*: untick it. On macOS and Linux it starts unticked. Tick it there and the panel opens
   as an ordinary window beside the app.
@@ -267,7 +269,8 @@ The installer:
 4. puts a private Python 3.12, PyTorch and the models in `~/AIRemove`;
 5. creates the **AI Remove** app with its icon (Start menu, Applications, or the app menu);
 6. sets up each app chosen: it enables its local control channel, makes AI Remove its external editor, and assigns
-   Ctrl/Cmd+Shift+X.
+   Ctrl/Cmd+Shift+X. Chromaforge from 26.48.1 on also gets AI Remove's entries in *Photo > Edit In*, next to your own
+   ones. If you update Chromaforge from an older version later, press **Set up again** in the [Settings](#settings).
 
 **Restart the app once afterwards:** it reads the control-channel setting only when it starts.
 
@@ -414,10 +417,11 @@ server all read.
 - **Each app's control channel:** its port, the variable it reads it from, whether it answers, and a warning when
   Chromaforge would take LightCraft's port (see [LightCraft and Chromaforge](#lightcraft-and-chromaforge)).
 - **Its external editor and Ctrl/Cmd+Shift+X:** AI Remove, another program, or none. **Set up again** does the
-  installer's own set-up for that app: the control port's variable, AI Remove as the external editor, the shortcut. An
-  app that does not let another program change its external editor while it runs (LightCraft from
-  [storytold/lightcraft#2638](https://github.com/storytold/lightcraft/pull/2638) on) gets it in its settings file once
-  you close it and press the button again. Restart the app afterwards when its port's variable was new.
+  installer's own set-up for that app: the control port's variable, AI Remove as the external editor, the shortcut,
+  and Chromaforge's *Edit In* entries. An app that does not let another program change its external editor while it
+  runs (LightCraft from [storytold/lightcraft#2638](https://github.com/storytold/lightcraft/pull/2638) on) gets it in
+  its settings file once you close it and press the button again. Restart the app afterwards when its port's variable
+  was new.
 - **The models:** the install's models folder (move it to another disk, then choose it here; the installer downloads
   into it from then on), and for each model a folder of your own that holds it, as in
   [Models you already have](#models-you-already-have). *Models folder* takes the model from the install's folder
@@ -457,8 +461,9 @@ LightCraft and Chromaforge do it. To add a language:
 | **Linux** | `uninstall.sh` in `~/AIRemove` |
 
 Uninstalling removes the app, its models and the settings it added to LightCraft and Chromaforge: the external editor
-and shortcut you had there before come back. Close AI Remove first, as before an update. Your photos, the
-DNGs it made, the `.airemove` projects and any files of your own in its folder stay.
+and shortcut you had there before come back, and AI Remove's entries leave Chromaforge's menu. Close AI Remove first,
+as before an update. Your photos, the DNGs it made, the `.airemove` projects and any files of your own in its folder
+stay.
 
 ## Privacy and security
 

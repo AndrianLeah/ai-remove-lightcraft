@@ -103,8 +103,11 @@ class App(JobProgress):
         r.after(100, self.poll)
 
     def apply_start(self):
-        """Opened from the panel: its model (and so its tab), its texts and its number of variants."""
+        """Opened from the panel: its model (and so its tab), its texts and its number of variants. Opened by an entry
+        of the app's menu (--tab): that tab."""
         st = self.start
+        if not st and getattr(self.args, "tab", None):
+            self.set_tab(self.args.tab)
         self.prompt_text.update(st.get("prompts") or {})
         if self.prompt_mode:  # in the field first: changing the model keeps the field's text for its kind
             self.prompt.set_text(self.prompt_text.get(self.prompt_mode, ""))
