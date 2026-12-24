@@ -29,7 +29,7 @@ On Windows the Python is `%USERPROFILE%\AIRemove\venv\Scripts\python.exe`. The R
 ## Checking a change
 
 What CI's first job runs, with Python 3 and no install (the unit tests need `pip install pytest numpy scipy pillow
-tifffile`, no model and no app):
+tifffile imagecodecs pyflakes`, no model and no app):
 
 ```sh
 git ls-files -z '*.py' | xargs -0 python3 -m py_compile
@@ -41,6 +41,21 @@ python3 -m pytest tests
 ```
 
 A fix comes with a test in `tests/` when what it fixes can be tested without a model or an app.
+
+## What the code keeps to
+
+Each of these was a bug more than once; `tests/test_rules.py` checks what a program can.
+
+- **A step that must not stop half way** (a photo shown without its crop to be read, a result or a project being written)
+  is wrapped in `not_cut`: the window and the panel wait for it before the process ends.
+- **An app may refuse a command.** Its answer goes through `must` or `refused`, never dropped.
+- **Two paths are the same file** when `same_file` says so, not when their texts are equal.
+- **A model belongs to the process, not to a photo**: it is loaded and freed through the holder (`holder.py`) only.
+- **What somebody else may read is written whole**: `system.write_json`, or a temporary name and a rename; a download
+  counts as complete only once its mark is gone (`model_files.PARTIAL`).
+- **An error reaches the user in words** (`in_words`), and every thread that works for the window answers it.
+- **The window and the panel make a removal in the same way**: what one learns goes in `generation.py`.
+- **The installer puts back what it replaces**, and runs commands through `console.py`: in the tests none ever runs.
 
 Then CI installs AI Remove for real on Windows, macOS and Linux and runs removals end to end, with each kind of
 picture and with stand-ins for the large models (the `tools/ci_*.py` scripts; [`ci.yml`](.github/workflows/ci.yml) says
