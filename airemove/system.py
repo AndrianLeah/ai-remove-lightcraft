@@ -54,18 +54,24 @@ def config():
 
 def write_json(path, data, **dump):
     """path holding data, replaced whole: another program reading it at that moment never sees half of it (it would
-    take it as empty, and its next write would drop every other key). On Windows the replace fails while a reader has
-    the file open: tried again for half a second."""
+    take it as empty, and its next write would drop every other key)."""
     path = Path(path)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(data, **dump), encoding="utf-8")
+    try:
+        tmp.write_text(json.dumps(data, **dump), encoding="utf-8")
+        replace_file(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)  # left only when the write failed
+
+
+def replace_file(tmp, path):
+    """os.replace, tried again for half a second while another program has path open (Windows refuses it then)."""
     for i in range(10):
         try:
             os.replace(tmp, path)
             return
         except PermissionError:
             if i == 9:
-                tmp.unlink(missing_ok=True)
                 raise
             time.sleep(0.05)
 
@@ -649,7 +655,12 @@ def link_or_copy(src, dst):
             return how
         except (OSError, NotImplementedError, AttributeError):
             pass
-    shutil.copyfile(src, dst)
+    tmp = dst.with_name(f"{dst.name}.{os.getpid()}.tmp")  # a copy cut short is never taken for the file
+    try:
+        shutil.copyfile(src, tmp)
+        replace_file(tmp, dst)
+    finally:
+        tmp.unlink(missing_ok=True)
     return "copy"
 
 

@@ -7,9 +7,13 @@ $ErrorActionPreference = 'Stop'
 $pkg = Split-Path -Parent $PSScriptRoot
 
 $dir = $env:AIREMOVE_HOME
-for ($i = 0; $i -lt $args.Count - 1; $i++) { if ($args[$i] -eq '--dir') { $dir = $args[$i + 1] } }
+for ($i = 0; $i -lt $args.Count; $i++) {
+  if ($args[$i] -eq '--dir' -and $i + 1 -lt $args.Count) { $dir = $args[$i + 1] }
+  if ($args[$i] -like '--dir=*') { $dir = $args[$i].Substring(6) }
+}
 if (-not $dir) { $dir = Join-Path $env:USERPROFILE 'AIRemove' }
-$dir = [IO.Path]::GetFullPath($dir.TrimEnd('\'))
+if ($dir.Length -gt 3) { $dir = $dir.TrimEnd('\') }  # not of D:\ - D: is the current folder of that drive
+$dir = [IO.Path]::GetFullPath($dir)
 $bin = Join-Path $dir 'bin'
 
 function Find-Uv {

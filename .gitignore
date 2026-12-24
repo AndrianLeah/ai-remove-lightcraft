@@ -1,6 +1,9 @@
 # build output (release packages are attached to GitHub releases)
 dist/
 
+# the social card's export, uploaded to GitHub by hand (the source is assets/marketing/social-preview.pcraft)
+assets/marketing/social-preview.png
+
 # Python
 __pycache__/
 *.py[cod]

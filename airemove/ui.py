@@ -15,7 +15,6 @@ Hold "Originale" (or \\) to compare with the photo before the removals.
 
 Windows, macOS and Linux: modifiers, mouse buttons and the wheel differ between Tk's backends (see PLATFORM below).
 """
-import ctypes
 import os
 import queue
 import threading
@@ -30,6 +29,7 @@ from PIL import Image, ImageDraw, ImageTk
 
 import airemove as A
 import engines
+import generation
 import i18n
 from i18n import _, _n, N_
 # what used to be here, in modules of its own; every name still importable from ui
@@ -37,6 +37,7 @@ from uitheme import *  # noqa: E402,F401,F403  platform, fonts, colours
 from uimodels import *  # noqa: E402,F401,F403  the models' names, menu and tabs
 from uiwidgets import *  # noqa: E402,F401,F403  the photo view and the widgets
 from progress import JobProgress  # noqa: E402  a generation's progress, the panel's too
+from selection import Selection  # noqa: E402
 
 
 class App(JobProgress):
@@ -53,14 +54,12 @@ class App(JobProgress):
         self.base_ready = threading.Event()
         # selection being built, a list of operations on base.png's frame applied in order:
         # {"kind": "obj" (SAM object, refinable) | "add" (brush, LightCraft mask) | "erase", "mask", "id", ...}
-        self.ops, self.history, self.op_seq = [], [], 0
-        self.sel_mask = None
-        self.tool, self.brush, self.stroke, self.pending = "sam", 0.02, None, {}
+        self.sel = Selection()
+        self.tool, self.brush, self.stroke = "sam", 0.02, None
         self.cur = None  # removal shown in the panel
         self.row_widgets, self.tiles = {}, []
         self.outlines = {}  # removal id -> (ys, xs) of its outline in base.png
         self.show_original = False
-        self.dng_dirty = False  # choices changed since the result (DNG or picture) was last written
         self.busy = self.extracting = self.writing = False
         self.describing = False  # a Describe is on its way (SAM's worker)
         self.sam_ready = False
@@ -70,10 +69,7 @@ class App(JobProgress):
         # to remove (Qwen-Image); PROMPT_MODE says which one the chosen model reads
         self.prompt_text, self.prompt_mode = {"fill": "", "name": "", "draw": ""}, "fill"
         self.qwen_names = {}  # removal id -> what Qwen-Image recognised in its selection
-        try:
-            ctypes.windll.shcore.SetProcessDpiAwareness(1)
-        except Exception:
-            pass
+        real_pixels()
         # WM_CLASS "Airemove": the Linux menu entry matches it
         r = self.root = tk.Toplevel(master, class_="airemove") if master is not None else tk.Tk(className="airemove")
         check_fonts(r)  # the symbols in the texts: glyphs()
@@ -379,6 +375,7 @@ class App(JobProgress):
         self.more_btn.pack(fill="x", pady=(int(6 * k), 0))
         # every part still waiting, in their order, with the model above (shown when two or more wait)
         self.all_btn = self.button(gen, "", self.generate_waiting, small=True)
+        self.sam_off = False  # SAM 3 is not installed or did not start (on_no_sam)
         self.pending_gen = set()  # ids of the removals whose first variants are queued: no longer "waiting"
         self.making = None  # id of the new removal the worker is making (run_job): not "waiting" either
         self.refresh_models()
@@ -770,10 +767,9 @@ class App(JobProgress):
     def split_selection(self):
         """"Split into parts": the selection as removals that wait, one per part (airemove.split_selection), each
         with its own area; choose a model for each, then "Generate"."""
-        if self.sel_mask is None or not self.sel_mask.any() or self.writing or self.s.raw is None:
+        if not self.sel.any() or self.writing or self.s.raw is None:
             return
-        self.jobs.put(("split", self.sel_mask.copy()) + self.selected())
-        self.ops, self.history, self.pending = [], [], {}
+        self.jobs.put(("split", self.sel.mask.copy(), *self.sel.parts(), self.sel.take()))
         self.busy = True
         self.render_main()
         self.update_buttons()
@@ -791,6 +787,9 @@ class App(JobProgress):
         """"Generate all": every part still waiting, in their order (each sees those before it filled), with the
         model, text and number of variants above."""
         m, p = self.model_key(), self.prompt_for(self.model_key())
+        if m in A.DRAW_MODELS and not p:
+            self.ask_draw_prompt()
+            return
         n = 1 if m in A.REFLECTION_MODELS else self.n_variants()
         for r in self.waiting_for(m):
             self.jobs.put(("more", r, n, m, p))
@@ -835,7 +834,7 @@ class App(JobProgress):
         self.update_prompt_note()
 
     def update_buttons(self):
-        has = self.sel_mask is not None and bool(self.sel_mask.any())
+        has = self.sel.any()
         ready = self.s.raw is not None and not self.writing
         reflect = self.model_key() in A.REFLECTION_MODELS  # the whole photo with nothing selected; never in parts
         draw = self.model_key() in A.DRAW_MODELS  # the selection is the shape of what is drawn: never in parts
@@ -847,10 +846,9 @@ class App(JobProgress):
             self.split_btn.pack_forget()
         elif not self.split_btn.winfo_manager():
             self.split_btn.pack(fill="x", pady=(int(6 * self.k), 0), after=self.gen_btn)
-        self.undo_btn.configure(state="normal" if self.history else "disabled")
-        self.clear_btn.configure(state="normal" if self.ops else "disabled")
-        live = [r for r in self.s.removals if not r.deleted]
-        self.save_btn.configure(state="normal" if (ready and any(r.chosen is not None for r in live)) else "disabled",
+        self.undo_btn.configure(state="normal" if self.sel.history else "disabled")
+        self.clear_btn.configure(state="normal" if self.sel.ops else "disabled")
+        self.save_btn.configure(state="normal" if (ready and self.s.can_save()) else "disabled",
                                 text=self.save_label())
         on = self.cur is not None and not self.cur.deleted and not self.writing
         self.update_more()
@@ -886,15 +884,10 @@ class App(JobProgress):
             self.post("base")
             if self.on_close is None:  # opened from the panel: it asked already
                 threading.Thread(target=lambda: self.post("update", A.update_available()), daemon=True).start()
-        except A.Fail as e:
-            A.log("ERROR:", e)
+        except Exception as e:
+            A.log("ERROR:", e if isinstance(e, A.Fail) else traceback.format_exc())
             self.base_ready.set()
-            self.post("fatal", str(e))
-            return
-        except Exception:
-            A.log("ERROR:", traceback.format_exc())
-            self.base_ready.set()
-            self.post("fatal", traceback.format_exc(limit=3))
+            self.post("fatal", A.in_words(e))
             return
         while True:
             job = self.jobs.get()
@@ -904,28 +897,27 @@ class App(JobProgress):
                 s.stop.clear()  # a Stop pressed before this job was for the one before
             try:
                 if job[0] == "new":  # a selection's parts: removals of their own, one after another
-                    __, mask, units, described, n, model, prompt = job
+                    __, mask, units, described, n, model, prompt, __ = job
                     # a reflection is light over all of the selection, and something drawn takes its shape: one removal
                     parts = ([mask] if model in A.REFLECTION_MODELS + A.DRAW_MODELS else
                              A.split_selection(mask, s.base_scale, units=units))
-                    if len(parts) > 1:
-                        A.log(f"selection in {len(parts)} parts, each a removal in its own area")
-                    for i, part in enumerate(parts):
-                        self.run_job(None, part, n, model, prompt, part=(i + 1, len(parts)),
-                                     hints=self.hints_for(part, described))
+                    if len(parts) == 1:
+                        self.run_job(None, parts[0], n, model, prompt, hints=self.hints_for(parts[0], described))
+                        continue
+                    A.log(f"selection in {len(parts)} parts, each a removal in its own area")
+                    # all of them there from the start: on Stop or an error those not reached wait for their model
+                    rs = self.plan_parts(parts, described)
+                    self.post("queued", rs)
+                    for r in rs:
+                        if not r.deleted:
+                            self.post("making", r)
+                            self.run_job(r, None, n, model, prompt)
                 elif job[0] == "split":  # the parts as removals that wait for their model (split_selection)
-                    __, mask, units, described = job
+                    __, mask, units, described, __ = job
                     self.post("job_start", (_("Splitting the selection"), 2.0))
                     self.post("job_part", (_("Splitting the selection"), 0.0, 2.0))
                     parts = A.split_selection(mask, s.base_scale, units=units)
-                    ids = []
-                    for part in parts:
-                        r = s.plan_removal(part, self.hints_for(part, described))
-                        ids.append(r.id)
-                        self.post("removal_new", r)
-                        Y0, Y1, X0, X1 = r.base_rect
-                        A.log(f"  #{r.id}: area {X1 - X0}x{Y1 - Y0} px in base.png"
-                              + (f", described as {', '.join(r.hints)}" if r.hints else ""))
+                    ids = [r.id for r in self.plan_parts(parts, described)]
                     A.log(f"selection split into {len(parts)} parts, waiting for their models: "
                           + ", ".join(f"#{i}" for i in ids))
                     self.post("split_done", ids)
@@ -958,101 +950,44 @@ class App(JobProgress):
                 self.next_status = _("Stopped: the variants already made are kept")
             except Exception as e:
                 A.log("ERROR:", traceback.format_exc())
-                self.post("error", str(e) if isinstance(e, A.Fail) else traceback.format_exc(limit=3))
+                self.post("save_error" if job[0] == "save" else "error", A.in_words(e))
             finally:
                 self.making = None
                 self.post("job_end")
+
+    def plan_parts(self, parts, described):
+        """A removal per part of a selection, waiting for its model (Session.plan_removal), in the list and on the
+        photo."""
+        rs = []
+        for part in parts:
+            r = self.s.plan_removal(part, self.hints_for(part, described))
+            rs.append(r)
+            self.post("removal_new", r)
+            Y0, Y1, X0, X1 = r.base_rect
+            A.log(f"  #{r.id}: area {X1 - X0}x{Y1 - Y0} px in base.png"
+                  + (f", described as {', '.join(r.hints)}" if r.hints else ""))
+        return rs
 
     @staticmethod
     def hints_for(part, described):
         """What Describe found in this part ("person", "bag"), once each, in the order it was described."""
         return list(dict.fromkeys(text for m, text in described if (m & part).any()))
 
-    def selected(self):
-        """The selection's objects (each Describe instance, SAM click, brush stroke: split_selection's units) and
-        what Describe found, as (mask, text)."""
-        units = [op["mask"] for op in self.ops if op["kind"] != "erase"]
-        return units, [(op["mask"], op["describe"]) for op in self.ops if op.get("describe")]
-
-    def run_job(self, r, mask, n, model, prompt, part=(1, 1), hints=None):
-        """A new removal (r None: from mask; part: which of a split selection's parts) or more variants for r, with a
-        progress plan in expected seconds."""
+    def run_job(self, r, mask, n, model, prompt, hints=None):
+        """A new removal (r None: from mask) or more variants for r (generation.py)."""
         s = self.s
 
-        def variant_secs(kind):  # a long removal's variants are filled in squares: known once its area is
-            m = "lama" if kind == "lama" else model
-            return s.variant_seconds(r, m) if r is not None else A.expected("lama" if m == "lama" else f"{m}_variant")
-        parts = []
-        reflect = model in A.REFLECTION_MODELS  # no LaMa with it: nothing is filled
-        draw = model in A.DRAW_MODELS  # nor with something new drawn: LaMa would only remove
-        area = A.expected("reflection_area" if reflect else "area")
-        if r is None:
-            parts.append(("area", _("Preparing the area"), area))
-        elif s.leaks(r):  # made before an area could hold a long selection: it grows first (Session.fit_area)
-            parts.append(("fit", _("Preparing the area"), 2 * area))
-        elif not s.area_ready(r):  # a reopened removal: its area is rendered from the RAW at its first change
-            parts.append(("prep", _("Preparing the area"), area))
-        if (r is not None and not r.candidates and not r.counts and model != "lama" and not reflect and not draw
-                and s.thin(r)):
-            parts.append(("lama", "LaMa", variant_secs("lama")))  # a part's first variants: as a new removal's
-        if model == "lama":  # only the model the user picked runs
-            if r is None or not any(c[0] == "LaMa" for c in r.candidates):
-                parts.append(("lama", "LaMa", variant_secs("lama")))
-        else:
-            if not s.engine_loaded(model):
-                parts.append(("load", _("Loading {model}", model=A.MODELS[model]), A.expected(f"{model}_load")))
-            parts += [("variant", f"{A.MODELS[model]} {i + 1}/{n}", variant_secs("variant")) for i in range(n)]
-        total = sum(p[2] for p in parts)
-        new = _("New removal") if part[1] == 1 else _("New removal {i} of {n}", i=part[0], n=part[1])
-        self.post("job_start", (f"#{r.id}" if r else new, total))
-        done = 0.0
-        i = -1
-        while i + 1 < len(parts):  # parts may change once the area is known
-            i += 1
-            kind, label, secs = parts[i]
-            if r is not None and r.deleted:
-                break
-            tag = f"#{r.id} · {label}" if r is not None else label
-            self.post("job_part", (tag, done, secs))
-            if kind in ("area", "fit"):
-                if kind == "area":
-                    r = s.new_removal(mask, hints, reflection=reflect, draw=draw)
-                    self.making = r.id  # being made: not "waiting" (a failure or Stop: it waits again)
-                    self.post("removal_new", r)
-                    if draw and s.enlarged(r, model) > A.DRAW_SOFT:  # said once it is drawn (the variant says it too)
-                        self.next_status = self.draw_note(r)
-                    if model != "lama" and not reflect and not draw and s.thin(r):  # a cord, a cable: LaMa in squares
-                        # is the best fill, in seconds
-                        A.log(f"#{r.id}: long and thin, LaMa too")
-                        parts.insert(i + 1, ("lama", "LaMa", 0.0))
-                else:
-                    s.fit_area(r)
-                    self.post("cand", r)
-                parts[i + 1:] = [(k, lb, variant_secs(k) if k in ("lama", "variant") else sec)
-                                 for k, lb, sec in parts[i + 1:]]
-                self.post("job_total", done + secs + sum(p[2] for p in parts[i + 1:]))
-            elif kind == "prep":
-                s.ensure_area(r)
-            elif kind == "lama":
-                s.run_lama(r)
-                self.post("cand", r)
-            elif kind == "load":
-                s.get_engine(model)
-            else:
-                base_done = done
-
-                def prog(step, tot, base_done=base_done, secs=secs, tag=tag, model=model):
-                    what = getattr(s.qwen, "what", None) if model == "qwen" else None  # what Qwen-Image recognised
-                    task = _("{task} · removing: {what}", task=tag, what=what) if what else tag
-                    self.post("job_exact", (_("{task} · step {i}/{total}", task=task, i=step, total=tot),
-                                            base_done + secs * step / max(1, tot)))
-                s.run_model(r, model, prompt, progress=prog)
-                if model == "qwen" and not prompt:  # what it recognised by itself (a name typed is the user's)
-                    what = getattr(getattr(s, "qwen", None), "what", None)
-                    if what:
-                        self.post("qwen_name", (r.id, what))
-                self.post("cand", r)
-            done += secs
+        def new():
+            reflect, draw = model in A.REFLECTION_MODELS, model in A.DRAW_MODELS
+            made = s.new_removal(mask, hints, reflection=reflect, draw=draw)
+            self.making = made.id  # being made: not "waiting" (a failure or Stop: it waits again)
+            self.post("removal_new", made)
+            if draw and s.enlarged(made, model) > A.DRAW_SOFT:  # said once it is drawn (the variant says it too)
+                self.next_status = self.draw_note(made)
+            return made
+        generation.run(s, r, n, model, prompt, s.holder, self.post, new, lambda r: self.post("cand", r),
+                       named=lambda r, what: self.post("qwen_name", (r.id, what)),
+                       title=f"#{r.id}" if r else _("New removal"))
         self.post("models")
 
     def run_refine(self, r, prompt):
@@ -1108,6 +1043,7 @@ class App(JobProgress):
             job = self.clicks.get()
             if job[0] == "exit":  # back to the panel
                 return
+            shadow = None
             try:
                 sam = self.s.get_sam()  # reloaded if FLUX pushed it off the GPU
                 t0 = time.time()
@@ -1124,14 +1060,10 @@ class App(JobProgress):
                     self.post("desc", {"text": text, "masks": masks})
                 elif job[0] == "shadows":  # "Include the shadow": SAM 3's shadows that touch the selection
                     __, sel = job
-                    m = None
-                    try:
-                        masks, __ = sam.describe("shadow", log=A.log)
-                        m = A.shadows_touching(masks, sel, self.s.base_scale)
-                        A.log(f"shadow (SAM 3): {len(masks)} in the photo, {0 if m is None else int(m.sum())} px "
-                              f"touching the selection, in {time.time() - t0:.2f}s")
-                    finally:
-                        self.post("shadow", m)  # answered even on an error: on_shadow waits for both finders
+                    masks, __ = sam.describe("shadow", log=A.log)
+                    shadow = A.shadows_touching(masks, sel, self.s.base_scale)
+                    A.log(f"shadow (SAM 3): {len(masks)} in the photo, {0 if shadow is None else int(shadow.sum())} px "
+                          f"touching the selection, in {time.time() - t0:.2f}s")
                 else:  # ("refine", op id, points, labels, previous logit)
                     __, oid, pts, labels, logit = job
                     m, logit = sam.refine(pts, labels, logit)
@@ -1142,8 +1074,11 @@ class App(JobProgress):
             except Exception as e:
                 A.log("ERROR click:", traceback.format_exc())
                 if not engines._out_of_memory(e):
-                    self.post("error", traceback.format_exc(limit=2))
+                    self.post("error", A.in_words(e))
                     continue
+            finally:
+                if job[0] == "shadows":  # answered whatever happened: on_shadow waits for both finders
+                    self.post("shadow", shadow)
             # out of memory, out of the except: its traceback no longer holds SAM 3's tensors on the card. The other
             # models stay (a removal may be running): what PyTorch keeps for later is given back
             engines._free_gpu()
@@ -1172,10 +1107,10 @@ class App(JobProgress):
                     break
                 try:
                     getattr(self, "on_" + kind)(data)
-                except Exception:  # one event's error stops neither the others nor this loop: shown, logged
+                except Exception as e:  # one event's error stops neither the others nor this loop: shown, logged
                     A.log(f"ERROR on_{kind}:", traceback.format_exc())
                     if kind != "error":
-                        self.post("error", traceback.format_exc(limit=2))
+                        self.post("error", A.in_words(e))
             self.update_progress()
             self.panel.fit()  # the side panel's content may have grown or shrunk (a description shown, a note...)
             self.fit_status()
@@ -1238,10 +1173,11 @@ class App(JobProgress):
         if self.shadow_wait:
             return
         found, self.shadow_found = self.shadow_found, []
-        if found and not self.ops:  # the selection was cleared in the meantime
+        if found and not self.sel.ops:  # the selection was cleared in the meantime
             return
         if found:
-            self.commit(self.ops + [self.new_op("add", np.logical_or.reduce(found), shadow=True)])
+            self.sel.add(self.sel.op("add", np.logical_or.reduce(found), shadow=True))
+            self.show_selection()
             msg = _("Shadow added to the selection (blue): \"Remove selection\" removes both · {mod}+Z takes it out",
                     mod=MOD)
         else:
@@ -1254,6 +1190,7 @@ class App(JobProgress):
     def on_no_sam(self, why):
         """No SAM 3 model (or it did not start: why): selection with the brush (and LightCraft's "Rimuovi" masks)
         only."""
+        self.sam_off = True
         self.tool_btns["sam"].configure(state="disabled")
         self.describe_entry.configure(state="disabled")
         self.describe_btn.configure(state="disabled")
@@ -1296,9 +1233,9 @@ class App(JobProgress):
         self.canvas_sel.update_idletasks()
         if self.on_close is not None:  # from the panel: its mask, when nothing was made of it yet
             if self.start.get("selection") is not None:
-                self.ops = [self.new_op("add", self.start["selection"])]
+                self.sel.reset(self.start["selection"])
         elif self.s.init_mask is not None:  # "Rimuovi" masks made in LightCraft
-            self.ops = [self.new_op("add", self.s.init_mask)]
+            self.sel.reset(self.s.init_mask)
         live = [rem for rem in self.s.removals if not rem.deleted]
         for rem in live:  # reopened project (or the panel's removals): every removal as it was left
             ys, xs = np.nonzero(outline(rem.mask_e, 2))
@@ -1332,16 +1269,9 @@ class App(JobProgress):
             self.root.after(300, lambda: self.run_test_actions(actions.split(";")))
 
     def on_obj(self, data):
-        fields = {k: data[k] for k in ("logit", "pts", "labels")}
-        if data["id"] is None:
-            ops = self.ops + [self.new_op("obj", data["mask"], **fields)]
-        else:
-            idx = next((i for i, o in enumerate(self.ops) if o["id"] == data["id"]), None)
-            if idx is None:  # undone in the meantime
-                return
-            ops = list(self.ops)
-            ops[idx] = dict(ops[idx], mask=data["mask"], **fields)
-        self.commit(ops)
+        if not self.sel.answer(data):
+            return
+        self.show_selection()
         if not self.busy and not self.task:
             self.status.configure(text=_("{alt}+click a part to take it out · then \"Remove selection\"", alt=ALT))
 
@@ -1363,7 +1293,8 @@ class App(JobProgress):
             self.status.configure(text=_("Nothing found for \"{what}\": a plain name in English works best (person, "
                                          "car, sign)", what=text))
             return
-        self.commit(self.ops + [self.new_op("add", m, describe=text) for m in masks])
+        self.sel.add(*[self.sel.op("add", m, describe=text) for m in masks])
+        self.show_selection()
         self.status.configure(text=_n("{n} found for \"{what}\": right-click it to keep it, then \"Remove selection\"",
                                       "{n} found for \"{what}\": right-click one to keep it, then \"Remove selection\"",
                                       len(masks), what=text))
@@ -1374,9 +1305,17 @@ class App(JobProgress):
         self.add_row(r)
         self.select_removal(r)
 
+    def on_queued(self, rs):
+        """The parts of a selection being removed: not "waiting", until the job ends."""
+        self.pending_gen.update(r.id for r in rs)
+        for r in rs:
+            self.update_row(r)
+
+    def on_making(self, r):
+        self.select_removal(r)  # shown while it is made, as a new one
+
     def on_cand(self, r):
         self.comp_key = None
-        self.dng_dirty = True
         self.update_row(r)
         if r is self.cur:
             self.fill_tiles()
@@ -1387,18 +1326,23 @@ class App(JobProgress):
 
     def autosave(self):
         """The project file (all removals and variants) follows every change, in the background."""
-        threading.Thread(target=self.s.save_project, daemon=True).start()
+        self.s.save_soon()
+
+    @property
+    def dng_dirty(self):
+        """Choices changed since the result (DNG or picture) was last written."""
+        return self.s.unsaved()
 
     def on_saved(self, data):
         out, __, updated = data
-        self.writing, self.dng_dirty = False, False
+        self.writing = False
         if self.s.standalone:
             msg = (_("{file} updated, next to the original", file=out.name) if updated else
                    _("{file} saved next to the original", file=out.name))
         else:
             msg = (_("{file} updated in {app}", file=out.name, app=self.s.app) if updated else
                    _("{file} created and stacked on the original in {app}", file=out.name, app=self.s.app))
-        self.set_idle_status(msg + glyphs(" ✓"))
+        self.set_idle_status(msg + glyphs(" ✓") + self.s.left_out_note())
         self.update_buttons()
         if getattr(self, "open_after_save", None) is not None:
             self.root.after(800, lambda: self.open_now(self.open_after_save))
@@ -1426,8 +1370,7 @@ class App(JobProgress):
         path = A.ask_photo(self.root)
         if path is None:
             return
-        live = any(not r.deleted and r.chosen is not None for r in self.s.removals)
-        if self.dng_dirty and live:
+        if self.dng_dirty:
             ans = messagebox.askyesnocancel("AI Remove", _("Save the changes to this photo before opening {file}?",
                                                            file=path.name), parent=self.root)
             if ans is None:
@@ -1444,9 +1387,17 @@ class App(JobProgress):
         self.quit()
 
     def on_error(self, msg):
-        self.writing = self.describing = False
+        self.describing = False
         self.update_buttons()
-        messagebox.showerror("AI Remove", msg, parent=self.root)
+        # after this event: the message is a loop of its own, and would hold the next events and the progress
+        self.root.after(1, lambda: messagebox.showerror("AI Remove", msg, parent=self.root))
+
+    def on_save_error(self, msg):
+        """The save itself failed: the only error that ends it. What was to follow it (closing, another photo) does
+        not: a later save would have closed the window."""
+        self.writing = self.quit_after_save = False
+        self.open_after_save = None
+        self.on_error(msg)
 
     def on_fatal(self, msg):
         self.set_idle_status("")
@@ -1470,17 +1421,7 @@ class App(JobProgress):
                 if not r.deleted and r.id in self.outlines:
                     ys, xs = self.outlines[r.id]
                     a[ys, xs] = ACCENT_RGB if r is self.cur else WAITING_RGB if self.waiting(r) else WHITE
-        sel = np.zeros(a.shape[:2], bool)
-        shd = np.zeros(a.shape[:2], bool)  # the part "Include the shadow" added: tinted blue, not red
-        for op in self.ops:
-            if op["kind"] == "erase":
-                sel &= ~op["mask"]
-                shd &= ~op["mask"]
-            else:
-                sel |= op["mask"]
-                if op.get("shadow"):
-                    shd |= op["mask"]
-        self.sel_mask = sel
+        sel, shd = self.sel.paint(a.shape[:2])  # what "Include the shadow" added: tinted blue, not red
         if sel.any() and not self.show_original:
             obj = sel & ~shd
             a[obj] = ((a[obj].astype(np.uint16) + np.array(RED, np.uint16)) // 2).astype(np.uint8)
@@ -1634,7 +1575,6 @@ class App(JobProgress):
             return
         self.s.set_strength(r, s)
         self.str_lbl.configure(text=f"{round(100 * s)} %")
-        self.dng_dirty = True
         if self.str_job is None:
             self.str_job = self.root.after(80, self.redraw_strength)
 
@@ -1685,10 +1625,7 @@ class App(JobProgress):
         if self.busy or self.writing:
             self.status.configure(text=_("Wait for the generation in progress to finish, then delete the variant"))
             return
-        was = r.chosen_label()
         self.s.delete_variant(r, i)
-        if r.chosen_label() != was:
-            self.dng_dirty = True
         self.comp_key = None
         self.update_row(r)
         self.fill_tiles()
@@ -1700,8 +1637,6 @@ class App(JobProgress):
         r = self.cur
         if r is None or i >= len(r.candidates):
             return
-        if r.chosen != i:
-            self.dng_dirty = True
         r.chosen, r.user_picked = i, True
         A.log(f"#{r.id}: picked {r.chosen_label()}")
         for j, f in enumerate(self.tiles):
@@ -1773,10 +1708,10 @@ class App(JobProgress):
 
     def stop_jobs(self):
         """Stop (Esc): the variant under way ends at its next step and is dropped, the variants already made stay,
-        and what was waiting in the queue is dropped too — but a save."""
+        and what was waiting in the queue is dropped too — but a save; a selection waiting there is one again."""
         if not self.busy:
             return
-        kept = []
+        kept, ops = [], []
         while True:
             try:
                 job = self.jobs.get_nowait()
@@ -1784,8 +1719,15 @@ class App(JobProgress):
                 break
             if job[0] == "save":
                 kept.append(job)
+            elif job[0] == "shadow":
+                self.post("shadow", None)  # on_shadow waits for its answer
+            elif job[0] in ("new", "split"):
+                ops += job[-1]
         for job in kept:
             self.jobs.put(job)
+        if ops:
+            self.sel.change(ops + self.sel.ops)
+            self.show_selection()
         self.pending_gen.clear()  # parts queued and dropped wait again
         for r in self.s.removals:
             self.update_row(r)
@@ -1809,7 +1751,6 @@ class App(JobProgress):
         if r is None:
             return
         r.deleted = True
-        self.dng_dirty = True
         self.autosave()
         f = self.row_widgets.pop(r.id)[0]
         f.destroy()
@@ -1861,9 +1802,9 @@ class App(JobProgress):
         """"Include the shadow": SAM 3 finds the shadows that touch the selection (Describe "shadow":
         airemove.shadows_touching), OSOR what goes with each selected object — its shadow, its
         reflection, part by part — and they join the selection, in blue, to check before "Remove selection"."""
-        if self.sel_mask is None or not self.sel_mask.any() or self.writing or self.s.raw is None or self.shadow_wait:
+        if not self.sel.any() or self.writing or self.s.raw is None or self.shadow_wait:
             return
-        sel = self.sel_mask.copy()
+        sel = self.sel.mask.copy()
         osor = self.s.shadow_model() is not None  # OSOR: what goes with each object, its reflection too
         self.shadow_wait = int(self.sam_ready) + int(osor)
         if self.sam_ready:  # SAM 3's Describe "shadow" first (a few seconds): loading FLUX for OSOR unloads SAM 3
@@ -1880,16 +1821,15 @@ class App(JobProgress):
         """"Remove selection" — or, with DAI, "Remove reflections": from the selection, or with nothing selected from
         the whole photo."""
         m = self.model_key()
-        has = self.sel_mask is not None and self.sel_mask.any()
+        has = self.sel.any()
         if not (has or m in A.REFLECTION_MODELS) or self.writing or self.s.raw is None:
             return
         if m in A.DRAW_MODELS and not self.prompt_for(m):
             self.ask_draw_prompt()
             return
         n = 1 if m in A.REFLECTION_MODELS else self.n_variants()  # one result: its strength is a slider
-        mask = self.sel_mask.copy() if has else np.ones(self.s.base_arr.shape[:2], bool)
-        self.jobs.put(("new", mask, *self.selected(), n, m, self.prompt_for(m)))
-        self.ops, self.history, self.pending = [], [], {}
+        mask = self.sel.mask.copy() if has else np.ones(self.s.base_arr.shape[:2], bool)
+        self.jobs.put(("new", mask, *self.sel.parts(), n, m, self.prompt_for(m), self.sel.take()))
         self.busy = True
         self.render_main()
         self.update_buttons()
@@ -1909,14 +1849,8 @@ class App(JobProgress):
             self.status.configure(text=_("Finishing the generations under way, then saving…"))
 
     # ------------------------------------------------------------------------------------------ selection
-    def new_op(self, kind, mask, **extra):
-        self.op_seq += 1
-        return dict(kind=kind, mask=mask, id=self.op_seq, **extra)
-
-    def commit(self, ops):
-        """Every change of the selection goes through here, so Ctrl+Z can undo it."""
-        self.history = (self.history + [self.ops])[-60:]
-        self.ops = ops
+    def show_selection(self):
+        """The selection has changed."""
         self.render_main()
         self.update_buttons()
 
@@ -1950,7 +1884,7 @@ class App(JobProgress):
         self._scale_busy = False
 
     def on_tool_key(self, tool):
-        if not self.typing():
+        if not self.typing() and not (tool == "sam" and self.sam_off):
             self.set_tool(tool)
 
     def on_size_key(self, f):
@@ -2042,27 +1976,20 @@ class App(JobProgress):
         for x, y in st["pts"]:  # round ends and joints
             d.ellipse([x - r, y - r, x + r, y + r], fill=255)
         self.canvas_sel.delete("stroke")
-        self.commit(self.ops + [self.new_op(st["kind"], np.asarray(im) > 0)])
+        self.sel.add(self.sel.op(st["kind"], np.asarray(im) > 0))
+        self.show_selection()
 
     def refine_click(self, ix, iy, positive, e=None):
         """Alt+click: the part under the click does not belong to its object · Shift+click: it does (added to the
         object under the click, else to the last one). SAM recomputes that object with all its points."""
-        objs = [o for o in self.ops if o["kind"] == "obj"]
-        if not objs:
-            if positive:
-                self.clicks.put(("new", ix, iy))
+        ask = self.sel.click(ix, iy, positive)
+        if ask is None:
             return
-        target = next((o for o in reversed(objs) if o["mask"][int(iy), int(ix)]), None)
-        if target is None:
-            if not positive:
-                self.status.configure(text=_("{alt}+click a red area to take it out (or use the Eraser)", alt=ALT))
-                return
-            target = objs[-1]
-        pts, labels = self.pending.get(target["id"], (target["pts"], target["labels"]))
-        pts, labels = pts + [(ix, iy)], labels + [1 if positive else 0]
-        self.pending[target["id"]] = (pts, labels)
-        self.clicks.put(("refine", target["id"], pts, labels, target["logit"]))
-        if e is not None:
+        if ask[0] == "outside":
+            self.status.configure(text=_("{alt}+click a red area to take it out (or use the Eraser)", alt=ALT))
+            return
+        self.clicks.put(ask)
+        if ask[0] == "refine" and e is not None:
             rad = 5 * self.k
             self.canvas_sel.create_oval(e.x - rad, e.y - rad, e.x + rad, e.y + rad, width=2, tags="mark",
                                         outline="#4cd964" if positive else "#38c6f4")
@@ -2074,20 +2001,17 @@ class App(JobProgress):
         W, H = self.s.base.size
         if not (0 <= x < W and 0 <= y < H):
             return
-        hit = next((o for o in reversed(self.ops) if o["kind"] != "erase" and o["mask"][y, x]), None)
-        if hit is not None:
-            self.commit([o for o in self.ops if o is not hit])
+        if self.sel.drop_at(x, y):
+            self.show_selection()
 
     def undo(self):
-        if self.history and not self.typing():
-            self.ops = self.history.pop()
-            self.pending = {}
-            self.render_main()
-            self.update_buttons()
+        if not self.typing() and self.sel.undo():
+            self.show_selection()
 
     def clear(self):
-        if self.ops:
-            self.commit([])
+        if self.sel.ops:
+            self.sel.change([])
+            self.show_selection()
 
     # ------------------------------------------------------------------------------------------ zoom and pan
     def on_zoom(self, zv):
@@ -2216,7 +2140,7 @@ class App(JobProgress):
             self.undo()
             delay = 300
         elif kind == "log":
-            A.log(f"TEST state: selection {len(self.ops)} op {int(self.sel_mask.sum()) if self.sel_mask is not None else 0}"
+            A.log(f"TEST state: selection {len(self.sel.ops)} op {int(self.sel.mask.sum()) if self.sel.mask is not None else 0}"
                   f" px | removals " + ", ".join(f"#{r.id}{'(x)' if r.deleted else ''}:{[c[0] for c in r.candidates]}"
                                                   f"->{r.chosen_label()}" for r in self.s.removals))
             delay = 50
@@ -2362,8 +2286,7 @@ class App(JobProgress):
                 return
             self.quit()
             return
-        live = any(not r.deleted and r.chosen is not None for r in self.s.removals)
-        if self.dng_dirty and live:
+        if self.dng_dirty:
             ask = (_("Save the {format} file with the latest changes?\n\n(The removals and variants stay saved in the "
                      "project next to the photo anyway: opening AI Remove on it brings them back.)",
                      format=self.s.out_format)
@@ -2406,7 +2329,7 @@ class App(JobProgress):
         self.fit_rows()
         self.apply_start()
         sel = self.start.get("selection")
-        self.ops, self.history, self.pending = ([self.new_op("add", sel)] if sel is not None else []), [], {}
+        self.sel.reset(sel)
         self.comp, self.comp_key = None, None
         if live:
             self.select_removal(self.start["removal"] if self.start.get("removal") in live else live[-1])
@@ -2450,6 +2373,10 @@ class App(JobProgress):
                 self.on_close(self)
             finally:
                 self.root.withdraw()
+            return
+        if not A.UNFINISHED.leave():  # its project, or the app's photo, is not finished yet
+            self.status.configure(text=_("Saving: one moment…"))
+            self.root.after(100, self.quit)
             return
         try:
             self.s.close()

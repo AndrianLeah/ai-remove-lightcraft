@@ -39,7 +39,8 @@ for v in list(os.environ):
 sys.path.insert(0, str(ROOT / "installer"))
 sys.path.insert(0, str(ROOT / "airemove"))
 import i18n  # noqa: E402
-import install  # noqa: E402
+import folder  # noqa: E402
+import hookup  # noqa: E402
 import model_files as mf  # noqa: E402
 import settings  # noqa: E402
 import system  # noqa: E402
@@ -54,7 +55,7 @@ system.running_programs = lambda fresh=False: list(RUNNING)
 system._app_paths = lambda exe: []
 CF, LC = system.CHROMAFORGE, system.LIGHTCRAFT
 NEW, OLD = CF.names
-SET_PORT, UNSET_PORT = install.set_control_port, install.unset_control_port  # FakeApp stubs the first one
+SET_PORT, UNSET_PORT = hookup.set_control_port, hookup.unset_control_port  # FakeApp stubs the first one
 
 
 class Failed(Exception):
@@ -187,7 +188,7 @@ def models():
     ok, msg = settings.use_models_folder(other)
     expect(ok and same(cfg().get("models_dir"), other) and same(mf.models_dir(), other) and mf.has("lama"),
            f"another models folder, used at once ({msg})")
-    expect(same(install.models_root(INSTALL, cfg()), other), "the installer downloads into it too")
+    expect(same(folder.models_root(INSTALL, cfg()), other), "the installer downloads into it too")
     snap = TMP / "cache" / "models--Carve--LaMa-ONNX" / "snapshots" / "0123"
     snap.mkdir(parents=True)
     (snap / "lama_fp32.onnx").write_bytes(b"onnx")
@@ -218,9 +219,9 @@ class FakeApp:
 
     def __init__(self, host):
         self.host, self.open, self.locked, self.ports = host, False, False, []
-        install.lc_running = lambda host=None: self.open and host is self.host
-        install.lc_request = self.request
-        install.set_control_port = self.set_port
+        hookup.lc_running = lambda host=None: self.open and host is self.host
+        hookup.lc_request = self.request
+        hookup.set_control_port = self.set_port
 
     def set_port(self, port, cfg_, host=system.LIGHTCRAFT):
         self.ports.append((port, host.key))
@@ -258,7 +259,7 @@ def set_up(new_app):
     state, msg, lines = settings.setup(CF)
     ui = json.loads(CF.ui_json().read_text(encoding="utf-8")).get("settings") or {}
     expect(state == "done" and same(ui.get("externalEditor"), editor)
-           and (ui.get("keymap") or {}).get(install.EDIT_COMMAND) == install.SHORTCUT,
+           and (ui.get("keymap") or {}).get(hookup.EDIT_COMMAND) == hookup.SHORTCUT,
            f"closed: its ui.json gets the editor and the shortcut ({msg})")
     expect(app.ports[-1] == (7981, "chromaforge") and "chromaforge" in cfg().get("apps", []),
            "its port's variables set, and the update keeps it set up")
@@ -272,10 +273,10 @@ def set_up(new_app):
 
 
 def variables():
-    """install.set_control_port / unset_control_port on each system, their commands recorded."""
+    """hookup.set_control_port / unset_control_port on each system, their commands recorded."""
     print("the installer's variables on each system")
     ran = []
-    install.output = lambda cmd, timeout=30: ran.append([str(c) for c in cmd]) or ""
+    hookup.output = lambda cmd, timeout=30: ran.append([str(c) for c in cmd]) or ""
     CF.is_flatpak = lambda: False
     real = system.system
     want = ["CHROMAFORGE_CONTROL_PORT", "LIGHTCRAFT_CLASSIC_CONTROL_PORT"]

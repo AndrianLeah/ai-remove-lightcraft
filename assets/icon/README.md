@@ -34,3 +34,5 @@ The build writes the app and project ICOs for Windows, ICNS files for macOS and 
 ## Marketing artwork
 
 The seated raccoon joins the ink of the detailed icon's head to the coat engraving in VectorCraft. One paper layer covers the whole figure, redrawn as above with 1.5 px of thinning. The artwork has a transparent background and uses the ink and ivory from the icon. [VectorCraft source](../marketing/raccoon.vectorcraft) · [SVG](../marketing/raccoon.svg) · [Lossless WebP](../marketing/raccoon.webp)
+
+The repository's social preview (1280 × 640) sets this raccoon on the icon's yellow, in the layout of the Craft MCP Hub and One AI Memory cards. [PhotoCraft source](../marketing/social-preview.pcraft). Export it as `social-preview.png` next to the source; Git ignores that file. Upload it in the repository's Settings › General › Social preview.

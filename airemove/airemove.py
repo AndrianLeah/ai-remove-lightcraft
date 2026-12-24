@@ -49,10 +49,11 @@ usage: airemove.py [PHOTO…] [--app A] [--id PHOTO_ID] [--variants N]   a photo
                                                              set-up, the models' folders
 A: lightcraft | chromaforge
 """
-import argparse, base64, collections, json, os, re, shutil, socket, subprocess, sys, threading, time, traceback, zlib
+import argparse, base64, functools, glob, json, os, re, shutil, socket, subprocess, sys, threading, time
+import traceback, zlib
 from pathlib import Path
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image
 from scipy import ndimage as ndi
 
 HERE = Path(__file__).resolve().parent
@@ -62,173 +63,34 @@ from rawdng import RawDNG  # noqa: E402
 import exifcopy  # noqa: E402
 import imagefile  # noqa: E402
 import engines  # noqa: E402
-import blend  # noqa: E402
-import tiles  # noqa: E402
+import holder  # noqa: E402
+from names import PHOTO_EXTS, original_of, original_stem  # noqa: E402
 import project  # noqa: E402
 import system  # noqa: E402
 from i18n import _  # noqa: E402
 # in modules of their own, every name still airemove's: the app's errors (one class each, also when this file
-# runs as a script), the running app's control channel, the photo's orientations and masks
-from errors import Fail, Stopped  # noqa: E402
+# runs as a script), the running app's control channel, the photo's orientations and masks, the log and the times,
+# the models, a removal, and the two halves of a Session's work on them
+from errors import Fail, Stopped  # noqa: E402,F401
 from lc import LC  # noqa: E402
-from geometry import (apply_t, feathered, grow, invert_t, match_orientation, rect_t, small,  # noqa: E402
-                      transforms)
+from unfinished import UNFINISHED  # noqa: E402
+from geometry import apply_t, invert_t, match_orientation, rect_t, transforms  # noqa: E402,F401
+from kept import LOG_FILE, expected, log, measured, remember, setting  # noqa: E402,F401
+from modelspecs import (DRAW_MODELS, DRAW_SOFT, ENGINE_ATTRS, ENGINES, MODELS,  # noqa: E402,F401
+                        OLD_REFLECTION_STRENGTHS, REFLECTION_MODELS, RETIRED, TILE_BUDGET, model_kind,
+                        reflection_variant, variant_text)
+from removal import (PART_MOST, Removal, pattern_size, picks_of, plan_region, shadows_touching,  # noqa: E402,F401
+                     split_selection)
+from areas import Areas, tone_curve  # noqa: E402,F401
+from fills import Fills  # noqa: E402
 
 SHORTCUT = "Cmd+Shift+X" if system.system() == "macos" else "Ctrl+Shift+X"
 MASK_PREFIXES = ("rimuovi", "remove")
-# raw files a photo opened on its own can be (what LightCraft reads; Bayer and X-Trans RAF work, linear DNGs fail later, clearly)
-RAW_EXTS = (".dng", ".cr2", ".cr3", ".crw", ".nef", ".nrw", ".arw", ".srf", ".sr2", ".raf", ".orf", ".rw2", ".rwl",
-            ".pef", ".srw", ".3fr", ".fff", ".iiq", ".erf", ".mef", ".mos", ".kdc", ".dcr", ".x3f", ".raw")
-PHOTO_EXTS = RAW_EXTS + imagefile.EXTS  # and ordinary pictures: JPEG, PNG, TIFF, WebP, HEIC, AVIF (imagefile.py)
 ALL_GROUPS = ["profile", "treatment", "whiteBalance", "light", "toneCurve", "color", "colorMixer", "colorGrading",
               "effects", "vignette", "grain", "detail", "optics", "geometry", "crop", "masks", "spots", "redEye",
               "lensBlur", "calibration"]
-# SDXL starts from pure noise (strength 1.0) on the photo with the hole masked out: nothing of the removed object can
-# leak in, so it needs no LaMa pre-fill (below 1.0 the object shows through as a ghost)
-SDXL_STRENGTH = 1.0
-# SDXL sees the area upright, as the photo is seen. Sideways (sensor orientation, which a portrait photo has) it took
-# the sky for ground — a mound or a rock where a hat stood against the sky — and filled a person-shaped hole with
-# posts. Upright it fills a hole in the shape of a person with a person if something of theirs is left outside the
-# selection (a bag at their side: 3 variants in 4); with the bag selected too, none.
-SDXL_UPRIGHT = True
-SDXL_LIKE = ("sdxl", "rorem")  # RORem is SDXL Inpainting with another UNet: everything above applies to it too
-SHADOW_MARGIN = 1.35  # "Includi l'ombra" looks for the shadow in an area this many times the object's extent
-# a split selection's parts (split_selection): pieces that see each other are joined while the part's area stays
-# within this many sensor px — 1.5 times the generative models' 1024 px: no part is drawn much smaller than the photo
-PART_MOST = 1536
-# Long removals (tiles.py). When one pass would enlarge an engine's fill more than TILE_FROM times and the hole is
-# long and thin (a pole, a cord, a railing — at least TILE_LONG times longer than wide, measured in the area: a pole
-# 21, cords 22, a person 5-7, a person with their shadow 10) so that squares along it see the photo across it (its
-# width at most TILE_WIDE of a square's side), each variant is filled in squares as small as TILE_BUDGET seconds per
-# variant allow on this PC. "Full detail" redraws such a removal's chosen variant in squares as near the engine's own
-# size as REFINE_BUDGET allows, at REFINE_STRENGTH: sharp, and what the variant shows stays where it is.
-# Not for a person or a car: squares through such a hole each drew a piece of something (a wall, a giant bush), and
-# redrawn in squares an invented bush became a felt blob or a dark silhouette, at every strength and size tried.
-TILE_FROM = 3.2
-TILE_LONG = 12.0
-TILE_WIDE = 0.5
-TILE_BUDGET = 60.0
-REFINE_BUDGET = 150.0
-REFINE_STRENGTH = 0.75  # on the pole: 0.5 kept the variant's blur in places (a grid of strokes on a plain wall)
-# Every model the app runs, in one place (the window's names and menu: ui.py; downloads and licences: model_files):
-# - label: the first word of its variants' labels ("FLUX 2", stored in projects: never change one);
-# - engine: the engines class it runs on, kept in the Session attribute of the first model using it (OSOR runs on
-#   FLUX's engine with its adapter); None: LaMa, a function;
-# - sizes: what it draws at (tiles.py squares, Session.enlarged);
-# - seed: its seed offset, so that variants of different models for the same removal differ.
-ModelSpec = collections.namedtuple("ModelSpec", "label engine sizes seed")
-ENGINES = {
-    "lama": ModelSpec("LaMa", None, (512,), 0),
-    "sdxl": ModelSpec("SDXL", "SDXL", (engines.SDXL.S,), 0),
-    "rorem": ModelSpec("RORem", "RORem", (engines.SDXL.S,), 5000),
-    "flux": ModelSpec("FLUX", "FLUX", engines.FLUX_SIZES, 1000),
-    "osor": ModelSpec("OSOR", "FLUX", engines.FLUX_SIZES, 2000),
-    "qwen": ModelSpec("Qwen", "Qwen", (engines.QWEN_SIZE,), 4000),
-    "dai": ModelSpec("DAI", "DAI", (), 6000),  # no squares: it sees the whole area at engines.DAI_SIZE
-    "fill": ModelSpec("Fill", "FLUX", engines.FLUX_SIZES, 3000),  # "Draw something new": FLUX drawing its prompt
-}
-# "Remove reflections": what these take away is a reflection's light, subtracted from the photo where the selection is
-# (or everywhere), not a hole filled — no blend, no squares, the raw's own values kept (RawDNG.subtract_region). The
-# model runs once per removal; how much of its light is taken away is the removal's strength (Removal.strength, the
-# window's slider: 0 to model_files.REFLECTION_MAX).
-REFLECTION_MODELS = ("dai",)
-# projects saved before the slider had a variant per strength, in this order ("DAI 2": 100 %): the chosen one's
-# becomes the removal's strength
-OLD_REFLECTION_STRENGTHS = (0.75, 1.0, 0.5, 1.25)
-REFLECTION_FEATHER = 0.01  # a selection's reflection fades out over this share of its area's long side, both ways
-# "Draw something new" (generative fill): what the prompt describes, drawn into the selection by FLUX Fill and written
-# into the RAW like a removal's fill. Measured on 6 fills of the user's photos (a bench, an amphora, a tram out of
-# focus, clouds, a man walking a dog, a lemon tree in a pot), after the RAW write-back:
-# - the prompt alone: none of the words that keep a removal's hole empty (engines.FLUX.fill draw=True);
-# - the area square and seen upright, as the photo is seen: on its side, as removals show it to FLUX, a lemon tree in
-#   a pot came out as broken pots in 2 variants of 2, upright it was drawn in 2 of 2;
-# - in one pass (no squares), blended without texture transfer: the ring's texture is the surroundings', not the new
-#   object's;
-# - no "Full detail": its squares declined wide holes and drew an artifact under a bench.
-# A removal of this kind gets only Fill variants (Removal.kind), one removal per selection (never split in parts).
-DRAW_MODELS = ("fill",)
-DRAW_SOFT = 2.0  # drawn more than this many times smaller than the photo: the window says it may look soft
-SRGB16 = (RawDNG.oetf(np.arange(65536) / 65535) * 255).round().astype(np.uint8)  # 16-bit linear -> 8-bit sRGB
-# the Session attribute each engine lives in: sdxl, rorem, flux, qwen (one loaded at a time)
-ENGINE_ATTRS = {}
-for _m, _s in ENGINES.items():
-    if _s.engine:
-        ENGINE_ATTRS.setdefault(_s.engine, _m)
-del _m, _s
-# models AI Remove had and no longer runs, and the one that does their job now (--auto, the MCP server)
-RETIRED = {"objectclear": "osor"}
-TILE_SIZES = {m: s.sizes for m, s in ENGINES.items()}
-# SDXL fills a long, thin hole with a long, thin thing (a plank where a cord was, a rod where a pole was), in one pass
-# and more so in squares, measured: its variants stay in one pass. It still redraws for "Full detail" without FLUX.
-TILED_VARIANTS = ("flux", "lama")
-# A cord, a cable, a wire, a pole selected closely: a long hole at most THIN px wide. LaMa, in squares at its own
-# size, continues what is behind it best and in seconds (railing cords in front of columns, a doorway, a sign: FLUX
-# redrew a column's base, SDXL drew planks): the window adds a LaMa variant to the generative ones.
-THIN = 128
-TILE_SCALES = (1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0)  # square side / engine size tried, smallest first
-# Qwen-Image in squares (an area longer than a square): each square sees the area as it is as its condition picture,
-# not the earlier squares' fill (which it still continues: engines.QWEN_LOCK), so one encoder session per removal reads
-# every square of every variant (engines.Qwen.prepare). False: each square that sees an earlier one's fill is read
-# again in each variant (an encoder session each, ~10-15 s). Measured on a woman in front of steps (2 squares): the
-# same fill and no seam where the squares meet; reading 17 s per removal instead of 28-30 s, then ~14 s per variant.
-QWEN_SQUARES_SEE_AREA = True
-# Qwen-Image draws any size: an area up to QWEN_ONE_PASS times longer than wide is drawn in one pass in its own shape
-# (QWEN_SIZE on its short side, engines.qwen_dims), not in squares of its short side. Measured (RX 7800 XT, woman in
-# front of steps, 3456 x 4878): 79-82 s per variant instead of 101-128 s in 2 squares, no seam, the same memory (its
-# condition pictures have a square's pixels). 1024 x 1792: 8.5 s/step instead of 4.1, still less than 2 squares.
-QWEN_ONE_PASS = 1.75
-REFINED = " HD"  # label suffix of a variant redrawn by "Full detail"
 NEUTRAL_GEOMETRY = {"upright": "off", "vertical": 0, "horizontal": 0, "rotate": 0, "aspect": 0, "scale": 100,
                     "offset_x": 0, "offset_y": 0}
-
-
-LOG_FILE = Path(os.environ.get("AIREMOVE_LOG") or ROOT / "work" / "last-run.log")  # tests use their own
-
-
-def log(*a):
-    line = " ".join([time.strftime("%H:%M:%S")] + [str(x) for x in a])
-    print(line, flush=True)
-    try:
-        with open(LOG_FILE, "a", encoding="utf-8") as f:
-            f.write(line + "\n")
-    except OSError:
-        pass
-
-
-def tone_curve(xs, ys):
-    """One channel's curve from a removal's render space to base.png's developed look (the window's preview), as a
-    256-entry uint8 table, fitted on the pixels around the hole: xs their render values, ys the photo's (uint8).
-    Each value's median, from values with at least 1 in 10,000 of the pixels (and 4): a handful of stray ones — 5
-    pixels at red 0 that were 183 in the photo, beside a man at the edge of a Pompeii street — had taken the whole
-    lower half of the red channel to 174 through the monotone step, and the fill showed red. Made monotone by pooling
-    neighbours weighted by their pixel counts (isotonic regression), then smoothed. Too few pixels: the identity."""
-    ident = np.arange(256, dtype=np.uint8)
-    if xs.size < 500:
-        return ident
-    order = np.argsort(xs, kind="stable")  # the pixels of each value together: one pass, not 256 scans
-    xs_s, ys_s = xs[order], ys[order]
-    cuts = np.searchsorted(xs_s, np.arange(257))
-    least = max(4, int(1e-4 * xs.size))
-    known, vals, weights = [], [], []
-    for v in range(256):
-        sel = ys_s[cuts[v]:cuts[v + 1]]
-        if sel.size >= least:
-            known.append(v)
-            vals.append(float(np.median(sel)))
-            weights.append(sel.size)
-    if len(known) < 8:
-        return ident
-    blocks = []  # pool adjacent violators: [value, weight, values pooled]
-    for v, w in zip(vals, weights):
-        blocks.append([v, w, 1])
-        while len(blocks) > 1 and blocks[-2][0] > blocks[-1][0]:
-            v2, w2, n2 = blocks.pop()
-            v1, w1, n1 = blocks.pop()
-            blocks.append([(v1 * w1 + v2 * w2) / (w1 + w2), w1 + w2, n1 + n2])
-    vals = [b[0] for b in blocks for __ in range(b[2])]
-    lut = np.interp(np.arange(256), known, vals)
-    lut = np.convolve(np.pad(lut, 3, mode="edge"), np.ones(7) / 7, mode="valid")
-    return np.clip(np.maximum.accumulate(lut), 0, 255).astype(np.uint8)
 
 
 def srgb_to_lin(x8):
@@ -334,6 +196,16 @@ def mask_units(mask, w, h):
     return units if len(units) > 1 else None
 
 
+def not_cut(f):
+    """f runs to its end once started: the window and the panel wait for it before the process ends (unfinished.py)."""
+    @functools.wraps(f)
+    def whole(*a, **k):
+        with UNFINISHED.step():
+            return f(*a, **k)
+    return whole
+
+
+@not_cut
 def split_into_masks(lc, pid, mask, parts):
     """The app's mask replaced by one Object mask per part (the panel's "Split into masks"): "<name> 1", "<name> 2"…,
     each with the mask's adjustments; the mask itself deleted, the first part selected in the app. All of it one step
@@ -359,25 +231,47 @@ def split_into_masks(lc, pid, mask, parts):
         check(lc.run(steps + [{"command": "mask.delete", "params": {"id": mask["id"]}},
                               {"command": "mask.select", "params": {"id": ids[0]}}]))
     except BaseException:
-        lc.run([{"command": "develop.cancelInteraction", "params": {}}])
+        refused(lc, [{"command": "develop.cancelInteraction", "params": {}}])
         raise
     check(lc.run([{"command": "develop.endInteraction", "params": {}}]))
     log(f"{name}: split into {len(parts)} masks in {lc.name} ({', '.join(map(str, ids))})")
     return ids
 
 
-def harmonize(cand, src, mask, sigma=None):
-    """Remove the low-frequency colour/brightness offset between a fill and the photo around the mask edge
-    (SDXL's VAE shifts tones a little), so the patch does not show as a lighter/darker block."""
-    c = np.asarray(cand).astype(np.float64)
-    s = np.asarray(src).astype(np.float64)
-    sigma = sigma or max(12.0, 0.03 * mask.shape[0])
-    ring = (grow(mask, int(sigma)) & ~mask).astype(np.float64)
-    w = ndi.gaussian_filter(ring, sigma)
-    off = np.stack([ndi.gaussian_filter((s[..., i] - c[..., i]) * ring, sigma) for i in range(3)], -1)
-    off = off / np.maximum(w, 1e-4)[..., None]
-    out = np.where(mask[..., None], c + off, c)
-    return Image.fromarray(np.clip(out, 0, 255).round().astype(np.uint8))
+def same_file(a, b):
+    """Whether two paths name one file, also through a mapped drive, a junction or a symbolic link (the app may write
+    the folder one way and AI Remove the other)."""
+    if not a or not b:
+        return False
+    if os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b)):
+        return True
+    try:
+        return os.path.samefile(a, b)
+    except OSError:  # one of them is not there
+        return False
+
+
+def refused(lc, steps):
+    """The steps run in the app; those it refused, as (command, error), in the log too."""
+    bad = [(c["command"], r.get("error")) for c, r in zip(steps, lc.run(steps)) if not r.get("ok")]
+    for command, error in bad:
+        log(f"{lc.name} refused {command}: {error}")
+    return bad
+
+
+def must(lc, steps, *needed):
+    """The steps run in the app; Fail when it refuses one of the commands `needed` (any other refusal is only
+    logged)."""
+    for command, error in refused(lc, steps):
+        if command in needed:
+            raise Fail(f"{lc.name}: {command}: {error}")
+
+
+def in_words(e):
+    """What to tell of an error, in a line or two: a Fail's own words, else what it is and where its details are."""
+    if isinstance(e, Fail):
+        return str(e)
+    return _("Something went wrong: {error}\nThe details are in {log}", error=f"{type(e).__name__}: {e}", log=LOG_FILE)
 
 
 # ------------------------------------------------------------------------------------------------ main steps
@@ -390,10 +284,8 @@ def find_photo(lc, args):
         cands = [i for i in cands if i]
         pid = cands[0] if cands else None
         if raw_arg and len(cands) > 1:  # launched by LightCraft on a file: take the selected photo with that path
-            want = os.path.normcase(os.path.abspath(raw_arg))
             for i in cands[:50]:
-                p = (lc.one("photo.inspect", {"id": i}).get("source") or {}).get("path", "")
-                if p and os.path.normcase(os.path.abspath(p)) == want:
+                if same_file((lc.one("photo.inspect", {"id": i}).get("source") or {}).get("path"), raw_arg):
                     pid = i
                     break
     if not pid:
@@ -402,26 +294,22 @@ def find_photo(lc, args):
     info = lc.one("photo.inspect", {"id": pid})
     src = Path((info.get("source") or {}).get("path", ""))
     if (raw_arg and Path(raw_arg).suffix.lower() in (".tif", ".tiff", ".psd")
-            and os.path.normcase(os.path.abspath(raw_arg)) != os.path.normcase(os.path.abspath(src))):
+            and not same_file(raw_arg, src)):
         # a copy LightCraft made for "Edit In" (a TIFF original is the photo's own file, and opens)
         raise Fail(_("{app} passed a TIFF/PSD copy: for AI Remove use\nPhoto > Edit In > \"Open Original in Other "
                      "Editor (RAW, no copy)\".\n(The copy {file} can be deleted from the library.)", app=lc.name,
                      file=Path(raw_arg).name))
-    m = re.match(r"(.+)-AIRemove(?:-\d+)?$", src.stem)
-    if m and (src.suffix.lower() == ".dng" or imagefile.format_of(src)):
+    if original_stem(src) and (src.suffix.lower() == ".dng" or imagefile.format_of(src)):
         # launched on a result: work on its original (the project lives there)
-        found = None
+        stack = {}
         for i in ((info.get("stack") or {}).get("photos") or []):
-            if i == pid:
-                continue
-            oi = lc.one("photo.inspect", {"id": i})
-            op = Path((oi.get("source") or {}).get("path", ""))
-            if op.stem == m.group(1) and oi.get("kind") in ("raw", "image"):
-                found = (i, oi)
-                break
+            oi = lc.one("photo.inspect", {"id": i}) if i != pid else {}
+            if oi.get("kind") in ("raw", "image"):
+                stack[(oi.get("source") or {}).get("path", "")] = (i, oi)
+        found = stack.get(original_of(src, stack))
         if found is None:
             raise Fail(_("{file} is an AI Remove result but its stack has no original ({stem}): open AI Remove "
-                         "on the original photo.", file=src.name, stem=m.group(1)))
+                         "on the original photo.", file=src.name, stem=original_stem(src)))
         log(f"{src.name} is an AI Remove result: opening its original {found[1].get('file_name')}")
         pid, info = found
     src = Path((info.get("source") or {}).get("path", ""))
@@ -445,6 +333,21 @@ def wait_sam(lc):
         time.sleep(2)
 
 
+def put_back(lc, steps):
+    """The photo's own development, given back to the app: tried twice, and a failure is said (the photo would stay
+    without its crop and its lens corrections, its masks darker)."""
+    for __ in range(2):
+        try:
+            bad = [error for command, error in refused(lc, steps) if command in ("develop.merge", "mask.adjust")]
+        except Fail as e:
+            bad = [str(e).splitlines()[0]]
+        if not bad:
+            return
+    raise Fail(_("{app} did not put the photo back as it was ({error}). Undo the steps named \"AI Remove\" in its "
+                 "History.", app=lc.name, error=bad[0]))
+
+
+@not_cut
 def render_neutral(lc, pid, info, base_png, targets=(), mask_png=None, lens_png=None):
     """base_png: the whole uncropped photo as developed, without lens corrections and geometry, 2400 px long; with
     targets, mask_png too: the same with those masks 4 stops darker (mask_from_renders tells them apart); with
@@ -475,7 +378,7 @@ def render_neutral(lc, pid, info, base_png, targets=(), mask_png=None, lens_png=
                            for m in targets]
         restore += [{"command": "develop.merge", "params": {"settings": saved, "label": "AI Remove (ripristino)"}},
                     {"command": "mask.select", "params": {"id": None}}]
-        lc.run(restore)
+        put_back(lc, restore)
 
 
 def lens_moves(optics):
@@ -733,15 +636,13 @@ def standalone_info(path):
     path = Path(path)
     if not path.is_file():
         raise Fail(_("{file} does not exist.", file=str(path)))
-    m = re.match(r"(.+)-AIRemove(?:-\d+)?$", path.stem)
+    stem = original_stem(path)
     picture = imagefile.format_of(path) is not None
-    if m and (path.suffix.lower() == ".dng" or picture):
-        exts = imagefile.EXTS if picture else RAW_EXTS  # a picture's result is a picture, a RAW's is a DNG
-        orig = next((p for p in sorted(path.parent.iterdir())
-                     if p.stem == m.group(1) and p.suffix.lower() in exts and p.is_file()), None)
+    if stem and (path.suffix.lower() == ".dng" or picture):
+        orig = original_of(path, [p for p in sorted(path.parent.iterdir()) if p.is_file()])
         if orig is None:
             raise Fail(_("{file} is an AI Remove result, but its original ({stem}) is not next to it: open the "
-                         "original photo.", file=path.name, stem=m.group(1)))
+                         "original photo.", file=path.name, stem=stem))
         log(f"{path.name} is an AI Remove result: opening its original {orig.name}")
         path = orig
     if path.suffix.lower() not in PHOTO_EXTS:
@@ -807,13 +708,13 @@ def open_source(path):
 def selected_file(lc, paths):
     """The one of paths the app has selected, its active photo's first, else None. The app passes the selected photos'
     files to its external editor: LightCraft one, Chromaforge all of them in one command."""
-    want = {os.path.normcase(os.path.abspath(p)): p for p in paths}
     sel = lc.state().get("selection") or {}
     for i in ([sel.get("active")] + list(sel.get("ids") or []))[:50]:
         if i:
             p = (lc.one("photo.inspect", {"id": i}).get("source") or {}).get("path", "")
-            if p and os.path.normcase(os.path.abspath(p)) in want:
-                return want[os.path.normcase(os.path.abspath(p))]
+            found = next((want for want in paths if same_file(p, want)), None)
+            if found is not None:
+                return found
     return None
 
 
@@ -965,175 +866,6 @@ def reopen(path):
     subprocess.Popen([str(exe), str(Path(__file__).resolve()), str(path)], close_fds=True, **flags)
 
 
-def pattern_size(raw):
-    """The side of the raw's colour-pattern tile: 2 (Bayer; also a picture's, which has none), 6 (Fuji X-Trans)."""
-    return getattr(raw, "pdim", (2, 2))[0]
-
-
-def plan_region(raw, mask_e, lum_e, t=None, margin=1.35, square=True, box=None):
-    """The sensor area around mask_e (side = margin x the object's extent) and the object's hole in it: a square, at
-    most the photo's short side. square=False: an object longer than that (a pole as tall as a portrait photo, from
-    its lamp to its base) gets an area as long as it needs along that axis — in a square its ends were left out, and
-    never removed. Such an area is filled in squares (Session.tile_plan). box: the hole in that area instead."""
-    if t is None:
-        t, __ = match_orientation(raw.preview_lum(), lum_e)
-    y0, x0, h, w = raw.frame
-    oriented_shape = apply_t(np.zeros((h, w), bool), t).shape
-    m = Image.fromarray((mask_e * 255).astype(np.uint8)).resize((oriented_shape[1], oriented_shape[0]), Image.BILINEAR)
-    sensor = invert_t(np.asarray(m) > 64, t)
-    ys, xs = np.nonzero(sensor)
-    long_edge = max(h, w)
-    g = max(6, int(round(0.004 * long_edge)))  # cover the object's soft edge pixels, nothing more
-    by0, by1, bx0, bx1 = ys.min() - g, ys.max() + g, xs.min() - g, xs.max() + g
-    side = int(max(by1 - by0, bx1 - bx0) * margin)
-    side = int(np.clip(max(side, 384), 0, min(h, w)))
-    q = pattern_size(raw)  # the area sits on the colour pattern's tile (2: Bayer, 6: X-Trans)
-    side -= side % q
-    H = W = side
-    if not square:  # longer than the square can be: as long as it needs (and the photo allows) along that axis
-        if by1 - by0 > side:
-            H = int(np.clip((by1 - by0) * margin, side, h)) // q * q
-        if bx1 - bx0 > side:
-            W = int(np.clip((bx1 - bx0) * margin, side, w)) // q * q
-    cy, cx = (by0 + by1) // 2, (bx0 + bx1) // 2
-    ry0 = int(np.clip(cy - H // 2, 0, h - H)); rx0 = int(np.clip(cx - W // 2, 0, w - W))
-    ry0 -= ry0 % q; rx0 -= rx0 % q
-    if box is not None:
-        ry0, rx0, H, W = box[0] - y0, box[2] - x0, box[1] - box[0], box[3] - box[2]
-    reg_mask = grow(sensor[ry0:ry0 + H, rx0:rx0 + W], g)
-    box = (y0 + ry0, y0 + ry0 + H, x0 + rx0, x0 + rx0 + W)
-    log(f"area {W}x{H} px | mask {int(reg_mask.sum())} px")
-    return t, box, reg_mask
-
-
-def split_selection(mask, scale, margin=1.35, units=None, most=PART_MOST):
-    """The selection (bool, base.png's frame) as the parts to remove one after another, each in its own area. In one
-    area, a person far on the left and a sign far on the right make that area as wide as the photo, which a model sees
-    at about its own size (~1 Mpx): every part of it filled soft. Apart, each is filled near the model's size.
-    - Pieces: each of `units` (the objects selected: a Describe instance, a SAM click, a brush stroke), its bits
-      closer than plan_region's edge cover joined; without units, the selection's own pieces.
-    - What a piece's fill sees: its area (plan_region's: margin x the extent, at least 384 sensor px). A long piece
-      filled in squares along it (tiles.py) sees less, but not with every model (SDXL fills a square area in one
-      pass): its whole area is the safe reckoning, which only makes it come after the pieces that area holds.
-    - Two pieces that each see some of the other are one part (a person and their shadow, a person and their bag):
-      neither could be filled with the other still there, in sight — while that part's area stays within `most`
-      sensor px (or within what one of them takes already). A crowd shoulder to shoulder made one part half the
-      photo wide (a street in Pompeii), which every model drew soft; now it is several, filled one after another.
-    - The order lets an area hold only parts filled before it, when it can: the window fills them one after another,
-      each from the photo with the earlier ones applied (Session.new_removal). A part that holds no other comes in
-      reading order; parts that see each other (a crowd), the one that sees the fewest still to remove first.
-    scale: base.png px per sensor px (Session.base_scale). Returns bool masks in that order, whose union is mask."""
-    H, W = mask.shape
-    if not mask.any():
-        return []
-    g = max(6 * scale, 0.004 * max(H, W))  # plan_region's cover of the object's soft edge, in base.png px
-    lab = np.zeros((H, W), np.int32)
-    n = 0
-    for u in list(units or []) + [mask]:  # the selection itself last: what no unit covers (an erased unit's rest)
-        own = u & mask & (lab == 0)
-        if not own.any():
-            continue
-        ys, xs = np.nonzero(own)
-        pad = int(np.ceil(g)) + 1
-        sl = (slice(max(0, ys.min() - pad), ys.max() + pad + 1), slice(max(0, xs.min() - pad), xs.max() + pad + 1))
-        sub = own[sl]
-        ul, k = ndi.label(ndi.distance_transform_edt(~sub) <= g)
-        ul[~sub] = 0
-        lab[sl][sub] = ul[sub] + n
-        n += k
-    comps = [(i + 1, sl, lab[sl] == i + 1) for i, sl in enumerate(ndi.find_objects(lab)) if sl is not None]
-    cap = most * scale  # in base.png px
-
-    def bbox(group):
-        return (min(comps[c][1][0].start for c in group), max(comps[c][1][0].stop for c in group),
-                min(comps[c][1][1].start for c in group), max(comps[c][1][1].stop for c in group))
-
-    def area(group):  # plan_region's area, in base.png px: (y0, y1, x0, x1)
-        by0, by1, bx0, bx1 = bbox(group)
-        by0, by1, bx0, bx1 = by0 - g, by1 + g, bx0 - g, bx1 + g
-        side = min(max(max(by1 - by0, bx1 - bx0) * margin, 384 * scale), min(H, W))
-        h = min(max((by1 - by0) * margin, side), H) if by1 - by0 > side else side
-        w = min(max((bx1 - bx0) * margin, side), W) if bx1 - bx0 > side else side
-        y0 = int(np.clip((by0 + by1 - h) / 2, 0, H - h))
-        x0 = int(np.clip((bx0 + bx1 - w) / 2, 0, W - w))
-        return y0, int(np.ceil(y0 + h)), x0, int(np.ceil(x0 + w))
-
-    def holds(a, group):  # whether area a has a pixel of the group's parts
-        for c in group:
-            __, (ys, xs), m = comps[c]
-            y0, y1, x0, x1 = max(a[0], ys.start), min(a[1], ys.stop), max(a[2], xs.start), min(a[3], xs.stop)
-            if y0 < y1 and x0 < x1 and m[y0 - ys.start:y1 - ys.start, x0 - xs.start:x1 - xs.start].any():
-                return True
-        return False
-
-    def side(a):
-        return max(a[1] - a[0], a[3] - a[2])
-
-    groups = [[c] for c in range(len(comps))]
-    areas = [area(gr) for gr in groups]
-    h = [[i != j and holds(areas[i], groups[j]) for j in range(len(groups))] for i in range(len(groups))]
-    tried = set()  # pairs whose part would be too large: kept apart
-    while True:  # join two parts that see each other, while the joined one stays small enough; one at a time
-        k = len(groups)
-        pair = None
-        for i in range(k):
-            for j in range(i + 1, k):
-                if h[i][j] and h[j][i] and (id(groups[i]), id(groups[j])) not in tried:
-                    a = area(groups[i] + groups[j])
-                    if side(a) <= max(cap, 1.05 * max(side(areas[i]), side(areas[j]))):
-                        pair = (i, j, a)
-                        break
-                    tried.add((id(groups[i]), id(groups[j])))
-            if pair:
-                break
-        if pair is None:
-            break
-        i, j, a = pair
-        groups[i] = groups[i] + groups.pop(j)  # a new list: pairs tried with the old one are tried again
-        areas.pop(j)
-        areas[i] = a
-        h.pop(j)
-        for row in h:
-            row.pop(j)
-        for x in range(len(groups)):  # only the joined part's row and column change
-            h[i][x] = x != i and holds(areas[i], groups[x])
-            h[x][i] = x != i and holds(areas[x], groups[i])
-    order, left = [], set(range(len(groups)))
-    while left:  # each part after those its area holds; among the free ones, in reading order
-        free = [i for i in left if not any(h[i][j] for j in left)]
-        if free:
-            i = min(free, key=lambda i: (areas[i][0] // max(1, H // 8), areas[i][2]))
-        else:  # parts that see each other (too large to be one): the one that sees the fewest still to remove
-            i = min(left, key=lambda i: (sum(h[i][j] for j in left), areas[i][0] // max(1, H // 8), areas[i][2]))
-        order.append(i)
-        left.discard(i)
-    return [np.isin(lab, [comps[c][0] for c in groups[i]]) for i in order]
-
-
-def shadows_touching(found, mask, scale, most=4.0):
-    """Of the shadows SAM 3 finds in the photo (Describe "shadow": bool masks, base.png's frame), those of the
-    selection: touching one of its parts (within plan_region's edge cover), and at most `most` times the size of the
-    parts they touch — a person's long shadow at a low sun, not a building's shade a person stands in. Their union
-    outside the selection, or None."""
-    if not found or not mask.any():
-        return None
-    g = max(6 * scale, 0.006 * max(mask.shape))
-    lab, n = ndi.label(mask)
-    sizes = np.bincount(lab.ravel(), minlength=n + 1)
-    near = ndi.distance_transform_edt(~mask, return_indices=True)
-    dist, (iy, ix) = near
-    out = np.zeros_like(mask)
-    for m in found:
-        touch = m & (dist <= g)
-        if not touch.any():
-            continue
-        parts = np.unique(lab[iy[touch], ix[touch]])
-        if m.sum() <= most * sizes[parts[parts > 0]].sum():
-            out |= m
-    out &= ~mask
-    return out if out.any() else None
-
-
 # ------------------------------------------------------------------------------------------------ import into LightCraft
 def import_stacked(lc, pid, info, out_path, drop=()):
     """The result imported, stacked on the original with its development; the masks that were only the selection
@@ -1150,7 +882,7 @@ def import_stacked(lc, pid, info, out_path, drop=()):
              {"command": "develop.copy", "params": {"groups": ALL_GROUPS}},
              {"command": "library.select", "params": {"ids": [nid], "active": nid}},
              {"command": "develop.paste", "params": {}}]
-    lc.run(steps)
+    must(lc, steps, "develop.copy", "develop.paste")  # else the result would show the photo undeveloped
     new = lc.one("photo.inspect", {"id": nid})
     dels = [{"command": "mask.delete", "params": {"id": m["id"]}} for m in new["develop"]["masks"]
             if m.get("name", "").strip().lower().startswith(MASK_PREFIXES) or m.get("name") in drop]
@@ -1161,9 +893,9 @@ def import_stacked(lc, pid, info, out_path, drop=()):
         meta.append({"command": "photo.rate", "params": {"rating": info["rating"], "ids": [nid]}})
     if info.get("flag") == "pick":
         meta.append({"command": "photo.pick", "params": {"ids": [nid]}})
-    lc.run([{"command": "library.select", "params": {"ids": [nid], "active": nid}}] + dels + meta +
-           [{"command": "stack.group", "params": {"ids": [pid, nid], "top": nid, "collapsed": False}},
-            {"command": "library.select", "params": {"ids": [nid], "active": nid}}])
+    refused(lc, [{"command": "library.select", "params": {"ids": [nid], "active": nid}}] + dels + meta +
+            [{"command": "stack.group", "params": {"ids": [pid, nid], "top": nid, "collapsed": False}},
+             {"command": "library.select", "params": {"ids": [nid], "active": nid}}])
     return nid
 
 
@@ -1179,7 +911,6 @@ def unique_path(p):
 
 
 # ------------------------------------------------------------------------------------------------ timings
-TIMINGS = ROOT / "work" / "timings.json"
 WORK_DAYS = 14  # a session's folder in work/ (a full-size copy of its photo, its areas, its variants) is kept this long
 
 
@@ -1196,62 +927,6 @@ def clean_work(folder, keep=None, days=WORK_DAYS):
                 log(f"work: {d.name} removed (not used for {days} days)")
         except OSError as e:  # in use (another AI Remove on that photo), or half removed: next time
             log(f"work: {d.name} not removed ({e})")
-DEFAULT_TIMES = {"lama": 16, "sdxl_load": 25, "sdxl_variant": 8, "flux_load": 20, "flux_variant": 90,
-                 "fill_load": 20, "fill_variant": 90,
-                 "rorem_load": 20, "rorem_variant": 7,
-                 "osor_load": 25, "osor_variant": 8, "shadow": 12,
-                 "qwen_load": 15, "qwen_variant": 35, "dai_load": 15, "dai_variant": 8,
-                 "area": 3, "reflection_area": 1, "save": 6, "panel_read": 8, "panel_mask": 4,
-                 # one square of a tiled fill (tiles.py), one redrawn by "Full detail", the blend of the area after
-                 "flux_tile512": 13, "flux_tile768": 22, "sdxl_tile1024": 7.5, "lama_tile512": 2,
-                 "rorem_tile1024": 6.5,
-                 "flux_refine512": 12, "flux_refine768": 21, "sdxl_refine1024": 7, "tiled_blend": 5,
-                 "qwen_tile1024": 40}
-
-
-def expected(key):
-    """Seconds an operation took recently on this PC (for the progress bar)."""
-    try:
-        return float(json.loads(TIMINGS.read_text(encoding="utf-8-sig")).get(key, DEFAULT_TIMES.get(key, 10)))
-    except (OSError, ValueError):
-        return float(DEFAULT_TIMES.get(key, 10))
-
-
-def measured(key, seconds):
-    try:
-        d = json.loads(TIMINGS.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        d = {}
-    old = d.get(key)
-    d[key] = round(seconds if old is None else 0.5 * old + 0.5 * seconds, 1)
-    try:
-        system.write_json(TIMINGS, d, indent=1)  # whole: the window, the panel and --auto all write it
-    except OSError:
-        pass
-
-
-SETTINGS = ROOT / "work" / "settings.json"
-
-
-def setting(key, default=None):
-    """Window choices remembered between runs (last model, number of variants)."""
-    try:
-        return json.loads(SETTINGS.read_text(encoding="utf-8-sig")).get(key, default)
-    except (OSError, ValueError):
-        return default
-
-
-def remember(key, value):
-    try:
-        d = json.loads(SETTINGS.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        d = {}
-    if d.get(key) != value:
-        d[key] = value
-        try:
-            system.write_json(SETTINGS, d, indent=1)  # whole: the window, the panel and --auto all write it
-        except OSError:
-            pass
 
 
 UPDATE_EVERY = 24 * 3600  # s: GitHub is asked about a new version at most this often
@@ -1274,131 +949,35 @@ def update_available():
     return None
 
 
-MODELS = {m: s.label for m, s in ENGINES.items()}  # model -> its variants' label
-LABEL_MODELS = {v: k for k, v in MODELS.items()}  # a variant label's first word -> its model
-
-
 # ------------------------------------------------------------------------------------------------ removals
-class Removal:
-    """One removal: its own area of the photo, its own variants and the chosen one. Removals are applied in order;
-    each sees the chosen fills of the earlier ones."""
-
-    def __init__(self, rid, mask_e):
-        self.id, self.mask_e = rid, mask_e
-        self.candidates = []  # (label, PIL area image, already blended into the photo)
-        self.chosen = None  # index into candidates
-        self.user_picked = False
-        self.counts = {}  # model -> variants made so far
-        self.hints = []  # what Describe found in its selection ("person", "bag"): told to Qwen-Image's namer
-        self.prefill = None
-        self.deleted = False
-        self.preview = {}  # label -> (patch uint8 HxWx3, alpha float HxW) in base.png's look and frame
-        self.png = {}  # encoded images for the project file (label / "selection" / "area" -> PNG bytes)
-        self.mask_name = None  # the app's mask it was made from (the panel): not carried to the result
-        self.gain = None  # render gain of this area (set once, stored in the project: variants depend on it)
-        # label -> bool hole of a variant that also removed the object's shadow/reflection (OSOR; ObjectClear's in
-        # projects made before 1.5):
-        # the area's own hole grown by what the model changed. Other variants use reg_mask.
-        self.holes = {}
-        self.hole_cache = {}  # label -> (mask image, alpha, alpha in base.png's frame)
-        self.flat = False  # (region, colours) of the sky its hole continues (blend.flat_region), None: none, False: not yet
-        self.plans = {}  # (model, refine?, variant whose hole it is or None) -> (engine size, tiles.Plan) or None
-        self.shape = None  # (width, length) of its hole (tiles.shape), once
-        self.scale = {}  # label -> how enlarged that variant's fill is (Session.enlarged), for those made here
-        self.reflection = False  # made by "Remove reflections" (REFLECTION_MODELS); reopened: its labels say it
-        self.fill = False  # made by "Draw something new" (DRAW_MODELS): stored in the project
-        # its reflection's light as the model found it (engines.reflection_light: float16, at the model's size,
-        # upright): the project keeps it instead of a picture, and how much of it is taken away is its strength
-        self.light = None
-        self.strength = engines.mf.REFLECTION_STRENGTH
-        self.small = None  # its area as the window needs it (Session._reflection_area): no full-size render
-        # the area image (render space, earlier removals applied) and its blend solver are made when first needed:
-        # a reopened project shows its removals at once, and an area is rendered from the RAW only to change it or
-        # to write the DNG (_load: Session._load_area)
-        self._src, self._load, self._membrane = None, None, None
-
-    @property
-    def src(self):
-        if self._src is None and self._load is not None:
-            self._load(self)
-        return self._src
-
-    @src.setter
-    def src(self, im):
-        self._src = im
-
-    @property
-    def membrane(self):
-        """blend.Membrane of the area's hole (a sparse factorization, ~0.8 s for a large area), at the first blend."""
-        if self._membrane is None:
-            self._membrane = blend.Membrane(self.reg_mask)
-        return self._membrane
-
-    @membrane.setter
-    def membrane(self, m):
-        self._membrane = m
-
-    def chosen_label(self):
-        return None if self.chosen is None else self.candidates[self.chosen][0]
-
-    def reflects(self):
-        """Whether it takes a reflection away ("Remove reflections") rather than filling a hole."""
-        return self.reflection or any(reflection_variant(label) for label, __ in self.candidates)
-
-    def draws(self):
-        """Whether it draws something new where the selection is ("Draw something new") rather than removing it."""
-        return self.fill or any(LABEL_MODELS.get(label.split()[0]) in DRAW_MODELS for label, __ in self.candidates)
-
-    def kind(self):
-        """What it does, as model_kind says of a model: only models of its kind make its variants."""
-        return "reflect" if self.reflects() else "draw" if self.draws() else "remove"
 
 
-def model_kind(model):
-    """What a model's variants do: "reflect" (Remove reflections), "draw" (Draw something new) or "remove"."""
-    return "reflect" if model in REFLECTION_MODELS else "draw" if model in DRAW_MODELS else "remove"
+def engine_holder():
+    """Where the models are kept once loaded: one for all the photos a process works on."""
+    return holder.EngineHolder(ENGINES, log, measured)
 
 
-def label_text(label):
-    """A variant's label as shown: model names stay, the old result's is translated (projects made before the
-    translation say "Precedente")."""
-    return _("Previous") if label in ("Previous", "Precedente") else label
+def _held(attr):
+    """A Session's attribute that is its holder's: self.flux, self.sam..."""
+    return property(lambda s: getattr(s.holder, attr), lambda s, engine: setattr(s.holder, attr, engine))
 
 
-def variant_text(r, label):
-    """A variant of r as shown: its label (label_text), or for a reflection removal's, how much of the reflection it
-    takes away ("DAI 75 %": its strength)."""
-    if reflection_variant(label):
-        return f"{label.split()[0]} {round(100 * r.strength)} %"
-    return label_text(label)
-
-
-def reflection_variant(label):
-    """The number of a reflection removal's variant ("DAI 1" -> 1), None for any other label."""
-    parts = (label or "").split()
-    if len(parts) == 2 and LABEL_MODELS.get(parts[0]) in REFLECTION_MODELS and parts[1].isdigit():
-        return int(parts[1])
-    return None
-
-
-class Session:
+class Session(Areas, Fills):
     """Everything for one photo: the export from LightCraft (or Chromaforge: self.lc.host), the removals, the
     engines, writing the result. self.raw is the photo's data, a RAW's or a picture's (open_source); dng_path /
     dng_id: the result, a DNG for a RAW, a picture in the original's format for a picture."""
 
-    def __init__(self, lc, args, path=None):
+    def __init__(self, lc, args, path=None, held=None):
         """lc None: a photo on its own (path), read through lightcraft-cli or as it is; the result is written next to
-        it only."""
+        it only. held: the models loaded (holder.EngineHolder), shared with other photos' Sessions; None: its own."""
         self.lc, self.args = lc, args
         self.standalone, self.file = lc is None, path
         # the app's name in the window: the one the photo is in, or (on its own) the one whose command line reads RAWs
         self.app = lc.name if lc is not None else (system.host_cli()[0] or system.LIGHTCRAFT).name
-        self.raw = self.info = self.sam = None
-        for attr in ENGINE_ATTRS.values():  # self.sdxl, self.flux, ...: the engine loaded, if any
-            setattr(self, attr, None)
+        self.raw = self.info = None
+        self.holder = held if held is not None else engine_holder()
         self.removals, self.next_id = [], 1
         self.seed = int(time.time()) % 100000
-        self._engine_lock = threading.RLock()
         self.stop = threading.Event()  # set by the window's Stop: generations end at their next step (Stopped)
         self._proj_lock = threading.Lock()
         # a project file that cannot be saved: said once per new error, where the user is (the window, the panel)
@@ -1406,6 +985,9 @@ class Session:
         self._area_lock = threading.RLock()  # the working sensor data and the areas rendered from it
         self._work_cfa, self._work_key = None, None
         self.dng_path, self.dng_id, self.restored = None, None, None
+        self.project_rev = None  # the project's version this Session read or wrote last (project.save)
+        self.safe, self.written = {}, {}  # picks(): when the photo was read or last saved; in the result written here
+        self.kept = ()  # state(): in the project
         # the panel draws over the app's view, which has the photo's lens corrections: the photo is exported with them
         # too (work/lens.png, for the optics in lens_optics) and the warp measured from it (LensWarp, kept in lens)
         self.want_lens, self.lens_optics, self.lens = False, None, None
@@ -1450,23 +1032,27 @@ class Session:
         self.base_scale = self.base.width / ow
         log(f"orientation {self.t} (corr {score:.2f}) | gain {self.gain:.2f}")
         self.restore()
+        self.remember_saved()
+        self.remember_project()
 
     # -------------------------------------------------------------- project file (all patches, next to the raw)
     def restore(self):
         """Reopen the photo's project: every removal with its variants and choice, as it was left. Without a project,
         a result made before projects existed (<stem>-AIRemove*.dng) is adopted."""
-        res = project.load(self.src_path, log)
+        res = project.load(self.src_path, log, self.raw.cfa.shape[:2])
         if res is None:
             self.adopt_legacy()
             return
         meta, items = res
+        self.project_rev = meta.get("rev")
         bw, bh = self.base.size
         for e, sel, area, variants, light in items:
             if sel.shape != (bh, bw):  # base.png came out at another size: same frame, rescale the selection
                 sel = np.asarray(Image.fromarray(sel.astype(np.uint8) * 255).resize((bw, bh), Image.NEAREST)) > 127
             r = Removal(e["id"], sel)
             r.box, r.reg_mask = tuple(e["box"]), area
-            r.counts, r.user_picked = dict(e.get("counts") or {}), bool(e.get("user_picked"))
+            r.counts = {m: n for m, n in (e.get("counts") or {}).items() if n}  # 1.9 kept a 0 for one stopped
+            r.user_picked = bool(e.get("user_picked"))
             r.hints = [str(h) for h in e.get("hints") or []]
             r.gain = e.get("gain") or self.gain
             r.light, r.reflection = light, light is not None
@@ -1500,11 +1086,41 @@ class Session:
         d = meta.get("dng") or {}
         self.dng_path = self.result_named(d.get("path"))
         if self.dng_path is not None:  # its id in the app only for the file it was made from (not a copied folder's)
-            same = os.path.normcase(os.path.abspath(d["path"])) == os.path.normcase(os.path.abspath(self.dng_path))
-            self.dng_id = d.get("id") if same else None
+            self.dng_id = d.get("id") if same_file(d["path"], self.dng_path) else None
         self.restored = meta
         log(f"project reopened: {len(self.removals)} removals, saved {meta.get('saved')}"
             + (f", result {self.dng_path.name}" if self.dng_path else ""))
+
+    # -------------------------------------------------------------- saved or not
+    def picks(self):
+        """What the photo shows now: {removal's id: (its chosen variant's label, its strength)}."""
+        return picks_of(self.removals)
+
+    def remember_saved(self):
+        """What the photo shows now is safe, in its project or its result."""
+        self.safe = self.picks()
+
+    def unsaved(self):
+        """Whether the photo shows something its last save (or its project, reopened) does not have — or no longer
+        shows a removal the saved result still has."""
+        now = self.picks()
+        return now != self.safe and (bool(now) or self.dng_path is not None and self.dng_path.exists())
+
+    def can_save(self):
+        """Whether a save has something to write: a chosen variant, or a result to bring back to the photo as it was."""
+        return bool(self.picks()) or self.unsaved()
+
+    def state(self):
+        """All that the project holds of the removals, to tell whether they changed."""
+        return tuple((r.id, tuple(c[0] for c in r.candidates), r.chosen, getattr(r, "strength", None))
+                     for r in self.removals if not r.deleted)
+
+    def remember_project(self):
+        """The project has everything made here: the photo can be let go and read again (Panel.let_go)."""
+        self.kept = self.state()
+
+    def in_project(self):
+        return self.kept == self.state()
 
     def result_named(self, path):
         """The project's result, by its name, next to the photo, as write_all names it (<stem>-AIRemove[-N] and the
@@ -1525,7 +1141,7 @@ class Session:
         RAWs only: pictures came after projects."""
         if not isinstance(self.raw, RawDNG):
             return
-        cands = sorted(self.src_path.parent.glob(f"{self.src_path.stem}-AIRemove*.dng"),
+        cands = sorted(self.src_path.parent.glob(f"{glob.escape(self.src_path.stem)}-AIRemove*.dng"),
                        key=lambda p: p.stat().st_mtime, reverse=True)
         cands = [p for p in cands if re.fullmatch(rf"{re.escape(self.src_path.stem)}-AIRemove(-\d+)?", p.stem)]
         if not cands:
@@ -1574,7 +1190,8 @@ class Session:
     def _work_areas(self):
         """Areas saved by earlier runs on this photo: (src path, mask path, [(label, variant path)])."""
         out = []
-        for d in sorted((ROOT / "work").glob(f"{self.src_path.stem}-*"), key=lambda p: p.stat().st_mtime, reverse=True):
+        for d in sorted((ROOT / "work").glob(f"{glob.escape(self.src_path.stem)}-*"), key=lambda p: p.stat().st_mtime,
+                        reverse=True):
             for srcp in sorted(d.glob("r*_src.png")):
                 rid = srcp.name.split("_")[0]
                 maskp = d / f"{rid}_mask.png"
@@ -1669,15 +1286,33 @@ class Session:
                 p = self.lc.one("photo.inspect", {"id": i}).get("source", {}).get("path", "")
             except Fail:
                 continue
-            if p and os.path.normcase(os.path.abspath(p)) == os.path.normcase(str(path.resolve())):
+            if same_file(p, path):
                 return i
         return None
 
+    def save_soon(self):
+        """save_project in the background; the process does not end before it is written."""
+        UNFINISHED.begin()
+
+        def run():
+            try:
+                self.save_project()
+            finally:
+                UNFINISHED.end()
+        threading.Thread(target=run, daemon=True).start()
+
+    @not_cut
     def save_project(self):
         with self._proj_lock:
             try:
-                project.save(self)
-                self.project_error = None
+                state = self.state()
+                other = project.save(self)
+                self.project_error, self.kept = None, state
+                if other is not None:  # the photo is open in another window or panel too, which saved meanwhile
+                    log(f"project changed by another AI Remove: that version kept as {other.name}")
+                    if self.on_project_error is not None:
+                        self.on_project_error(_("This photo's removals were changed in another AI Remove window too: "
+                                                "that version is kept as {file}", file=other.name))
             except Exception as e:  # the removals stay in memory, and the next change saves again
                 log(f"ERROR saving the project: {e!r}")
                 if repr(e) != self.project_error and self.on_project_error is not None:
@@ -1686,960 +1321,50 @@ class Session:
                                             file=project.path_for(self.src_path).name, error=e))
                 self.project_error = repr(e)
 
-    # -------------------------------------------------------------- removals
-    def working_cfa(self, upto=None):
-        """The sensor data with the chosen fills of the removals before `upto` (all if None) applied. When only
-        removals were added after the ones applied already (a project reopened area by area, a new removal), just
-        those are applied: each fill once, not every earlier one again for each removal."""
-        rs = self.removals
-        if upto is not None and upto in rs:
-            rs = rs[:rs.index(upto)]
-        rs = [r for r in rs if not r.deleted and r.chosen is not None]
-        key = tuple((r.id, r.chosen_label(), tuple(r.box), r.strength if r.reflects() else None) for r in rs)
-        with self._area_lock:
-            done = self._work_key
-            if done is None or key[:len(done)] != done:
-                self._work_cfa, self._work_key = self.raw.cfa.copy(), ()
-            for i in range(len(self._work_key), len(rs)):
-                r = rs[i]
-                y0, y1, x0, x1 = r.box
-                cfa = self._work_cfa
-                if reflection_variant(r.chosen_label()):  # its strength of the reflection's light, where its
-                    # selection is, off the raw's own values
-                    light, alpha = self._reflection(r)
-                    take = light * (r.strength * alpha[..., None])
-                    cfa[y0:y1, x0:x1] = self.raw.subtract_region(r.box, take, r.gain, cfa=cfa)
-                else:
-                    fill = r.filled()  # may render r's own area first (Removal.src), from the data before it
-                    cfa[y0:y1, x0:x1] = self.raw.fill_region(r.box, fill, r.gain, self.hole(r)[1], cfa=cfa,
-                                                             rng_seed=r.id)
-                self._work_key = key[:i + 1]
-            return self._work_cfa
-
-    def area_ready(self, r):
-        """Whether r's area is rendered already (a reopened removal's is, at its first change; a reflection removal's
-        is the half-size one the window shows, _reflection_area)."""
-        return r.small is not None if r.reflects() else r._src is not None
-
-    def ensure_area(self, r):
-        return self._reflection_area(r) if r.reflects() else r.src
-
-    def _load_area(self, r):
-        """Removal.src of a reopened removal: its area rendered from the photo with the earlier removals applied."""
-        with self._area_lock:
-            if r._src is None:
-                t0 = time.time()
-                self._init_area(r, upto=r)
-                log(f"#{r.id}: area rendered from the photo in {time.time() - t0:.1f}s")
-
-    @staticmethod
-    def leaks(r):
-        """Whether part of r's selection lies outside its area (fit_area)."""
-        Y0, Y1, X0, X1 = r.base_rect
-        inside = np.zeros(r.mask_e.shape, bool)
-        inside[Y0:Y1, X0:X1] = True
-        return (r.mask_e & ~inside).sum() >= 20
-
-    def fit_area(self, r):
-        """A removal whose area leaves part of its selection out — made before areas could be longer than the photo's
-        short side: those parts were never removed (a pole's base). Its area grows to hold all of the selection; its
-        variants stay as they were (each keeps the old hole, in the larger area), new ones fill all of it. Returns
-        whether it grew."""
-        if not self.leaks(r):
-            return False
-        __, box, __ = plan_region(self.raw, r.mask_e, self.lum_e, self.t, square=False)
-        oy0, oy1, ox0, ox1 = r.box
-        box = (min(box[0], oy0), max(box[1], oy1), min(box[2], ox0), max(box[3], ox1))
-        if box == tuple(r.box):
-            return False
-        __, __, reg = plan_region(self.raw, r.mask_e, self.lum_e, self.t, box=box)
-        old_reg, old_cands = r.reg_mask, list(r.candidates)
-        dy, dx = oy0 - box[0], ox0 - box[2]
-        h, w = old_reg.shape
-
-        def placed(a):  # an old area's bool array in the new area
-            out = np.zeros(reg.shape, bool)
-            out[dy:dy + h, dx:dx + w] = a
-            return out
-        old_holes = {label: placed(r.holes.get(label, old_reg)) for label, __ in old_cands}
-        r.box, r.reg_mask = box, reg | placed(old_reg)
-        self._init_area(r, upto=r)
-        r.candidates = []
-        for label, im in old_cands:
-            a = np.asarray(r.src).copy()
-            a[dy:dy + h, dx:dx + w] = np.asarray(im.convert("RGB"))
-            r.candidates.append((label, Image.fromarray(a)))
-            r.holes[label] = old_holes[label]
-        r.png.clear()  # images, holes and the area changed: encoded again at the next save
-        r.preview, r.hole_cache, r.plans, r.shape, r.flat = {}, {}, {}, None, False
-        self._work_cfa, self._work_key = None, None
-        log(f"#{r.id}: area grown to hold its whole selection, {box[3] - box[2]}x{box[1] - box[0]} px"
-            f" ({len(old_cands)} variants kept)")
-        return True
-
-    def new_removal(self, mask_e, hints=None, reflection=False, draw=False):
-        """A removal for mask_e (bool, base.png frame): its area, rendered from the photo as it is now (earlier
-        removals applied). hints: what Describe found in it (Removal.hints). reflection: one that takes a reflection
-        away ("Remove reflections"), the whole photo when mask_e is all of it. draw: one that draws something new
-        ("Draw something new", DRAW_MODELS), in a square area: drawn in one pass, never in squares."""
-        self.working_cfa()  # a reopened project's areas are rendered once, first: not part of this one's time
-        t0 = time.time()
-        r = Removal(self.next_id, mask_e)
-        r.hints = list(hints or [])
-        r.reflection, r.fill = reflection, draw
-        self.next_id += 1
-        _, r.box, r.reg_mask = plan_region(self.raw, mask_e, self.lum_e, self.t, square=draw)
-        self._init_area(r)
-        self.removals.append(r)
-        measured("reflection_area" if reflection else "area", time.time() - t0)  # a reflection's: half size
-        return r
-
-    def plan_removal(self, mask_e, hints=None):
-        """A removal for mask_e that waits for its model ("Split selection": one per part, split_selection): its area
-        is planned now and rendered at its first variant, from the photo with the removals before it applied, as a
-        reopened removal's is (_load_area)."""
-        r = Removal(self.next_id, mask_e)
-        r.hints = list(hints or [])
-        self.next_id += 1
-        __, r.box, r.reg_mask = plan_region(self.raw, mask_e, self.lum_e, self.t, square=False)
-        self._masks(r)
-        r._load = self._load_area
-        self._place(r)
-        self.removals.append(r)
-        return r
-
-    def _init_area(self, r, upto=None):
-        """The area image (photo with the earlier removals applied: those before `upto`, else all), its masks and
-        preview placement. Its blend solver is made at the first blend (Removal.membrane)."""
-        with self._area_lock:
-            if r.reflection:  # shown from a half-size area (_place: _reflection_area), the model gets its own render
-                self._masks(r)
-                self._place(r)
-                return
-            srgb, r.gain = self.raw.render(r.box, r.gain, cfa=self.working_cfa(upto))  # gain None: from this area
-            r.src = Image.fromarray((srgb * 255).round().astype(np.uint8))
-            self._masks(r)
-            r.membrane = None
-            self._place(r)
-        # for adopting results made before projects existed (_work_areas); quick PNG: they are only read back
-        r.src.save(self.work / f"r{r.id}_src.png", compress_level=1)
-        r.mask_img.save(self.work / f"r{r.id}_mask.png", compress_level=1)
-
-    def _masks(self, r):
-        """r's hole as an image and its feathered alpha (render space), and the chosen fill on its area."""
-        r.mask_img = Image.fromarray((r.reg_mask * 255).astype(np.uint8))
-        r.alpha = np.asarray(r.mask_img.filter(ImageFilter.GaussianBlur(3))).astype(np.float64) / 255.0
-        r.hole_cache = {}
-        r.flat = False
-        r.filled = lambda r=r: np.asarray(Image.composite(r.candidates[r.chosen][1], r.src, self.hole(r)[0])
-                                          ).astype(np.float64) / 255.0
-
-    def _place(self, r):
-        """Where the removal's area lands in base.png, and a per-channel tone curve from the render space to
-        base.png's developed look (fitted on the pixels around the hole), for the window's preview."""
-        y0, x0, h, w = self.raw.frame
-        by0, by1, bx0, bx1 = r.box
-        Y0, Y1, X0, X1 = rect_t((by0 - y0, by1 - y0, bx0 - x0, bx1 - x0), (h, w), self.t)
-        s = self.base_scale
-        Y0, Y1, X0, X1 = (int(round(v * s)) for v in (Y0, Y1, X0, X1))
-        Y1, X1 = min(Y1, self.base.height), min(X1, self.base.width)
-        r.base_rect = (Y0, Y1, X0, X1)
-        size = (max(1, X1 - X0), max(1, Y1 - Y0))
-        r.base_alpha = self._base_alpha(r, r.alpha)
-        keep = r.base_alpha < 0.01
-        if r.reflects():  # its area and curve, fitted on all of it (_reflection_area); placed again: rendered again,
-            # from the data before it
-            r.small = None
-            self._reflection_area(r)
-            return
-        if r._src is None and not r.candidates:  # a part still waiting for its model (plan_removal): no preview yet,
-            r.lut = [np.arange(256, dtype=np.uint8)] * 3  # this runs again when its area is rendered (_init_area)
-            return
-        if r._src is None and r.candidates:  # a reopened removal: outside its hole a variant IS the area
-            label, im = r.candidates[r.chosen if r.chosen is not None else 0]  # (blend.seamless), no render needed
-            area = np.asarray(im.convert("RGB"))
-            if label in r.holes:  # a shadow variant changed more than the area's hole
-                keep = keep & (self.hole(r, label)[2] < 0.01)
-        else:
-            area = np.asarray(r.src)
-        src_o = np.asarray(Image.fromarray(np.ascontiguousarray(apply_t(area, self.t))).resize(size, Image.BILINEAR))
-        base_c = self.base_arr[Y0:Y1, X0:X1]
-        r.lut = [tone_curve(src_o[..., c][keep], base_c[..., c][keep]) for c in range(3)]
-
-    def _base_alpha(self, r, alpha):
-        """An area alpha (render space) in base.png's frame, over r.base_rect."""
-        Y0, Y1, X0, X1 = r.base_rect
-        return np.asarray(Image.fromarray(np.ascontiguousarray(apply_t((alpha * 255).astype(np.uint8), self.t))).resize(
-            (max(1, X1 - X0), max(1, Y1 - Y0)), Image.BILINEAR)).astype(np.float32) / 255.0
-
-    def hole(self, r, label=None):
-        """(mask image, alpha, alpha in base.png) of a variant (default: the chosen one): the area's hole, or for a
-        variant that also removed the object's shadow, that hole grown by what the model changed."""
-        label = r.chosen_label() if label is None else label
-        m = r.holes.get(label)
-        if m is None:
-            return r.mask_img, r.alpha, r.base_alpha
-        if label not in r.hole_cache:
-            mi = Image.fromarray((m * 255).astype(np.uint8))
-            al = np.asarray(mi.filter(ImageFilter.GaussianBlur(3))).astype(np.float64) / 255.0
-            r.hole_cache[label] = (mi, al, self._base_alpha(r, al))
-        return r.hole_cache[label]
-
-    def preview(self, r, idx=None):
-        """(patch, alpha) of candidate idx (default: chosen) in base.png's frame and look."""
-        idx = r.chosen if idx is None else idx
-        label, im = r.candidates[idx]
-        if label not in r.preview:
-            mi, _al, base_al = self.hole(r, label)
-            Y0, Y1, X0, X1 = r.base_rect
-            size = (max(1, X1 - X0), max(1, Y1 - Y0))
-            if reflection_variant(label):  # at its strength (set_strength clears this)
-                r.preview[label] = (self._reflection_preview(r), base_al)
-                return r.preview[label]
-            # outside its hole a variant is the area itself (blend.seamless): a reopened removal needs no render
-            a = np.asarray(Image.composite(im, r.src, mi)) if r._src is not None else np.asarray(im.convert("RGB"))
-            a = np.stack([r.lut[c][a[..., c]] for c in range(3)], -1)
-            patch = np.asarray(Image.fromarray(np.ascontiguousarray(apply_t(a, self.t))).resize(size, Image.LANCZOS))
-            r.preview[label] = (patch, base_al)
-        return r.preview[label]
-
-    def composite(self, only=None):
-        """base.png with the chosen fill of every removal (only=[removals] to limit), as uint8 HxWx3."""
-        out = self.base_arr.astype(np.float32)
-        for r in self.removals:
-            if r.deleted or r.chosen is None or (only is not None and r not in only):
-                continue
-            patch, al = self.preview(r)
-            Y0, Y1, X0, X1 = r.base_rect
-            sub = out[Y0:Y1, X0:X1]
-            ph, pw = sub.shape[:2]
-            a = al[:ph, :pw, None]
-            if r.reflects():  # light taken away: its change goes on what the removals before it made (its preview is
-                # base.png with only its own change, computed from the photo with them: drawn over, it hid them)
-                sub += (patch[:ph, :pw].astype(np.float32) - self.base_arr[Y0:Y0 + ph, X0:X0 + pw]) * a
-            else:
-                sub[:] = sub * (1 - a) + patch[:ph, :pw].astype(np.float32) * a
-        return np.clip(out, 0, 255).astype(np.uint8)
-
-    def variant_view(self, r, idx=None):
-        """(patch, alpha) of candidate idx as the photo shows it (the window's tiles, the panel's thumbnails): a
-        reflection removal's change on what the removals before it made, as composite draws it; a fill as it is."""
-        patch, al = self.preview(r, idx)
-        before = [x for x in self.removals[:self.removals.index(r)] if not x.deleted and x.chosen is not None]
-        if not r.reflects() or not before:
-            return patch, al
-        Y0, Y1, X0, X1 = r.base_rect
-        h, w = patch.shape[:2]
-        under = self.composite(only=before)[Y0:Y0 + h, X0:X0 + w].astype(np.int16)
-        return np.clip(under + patch.astype(np.int16) - self.base_arr[Y0:Y0 + h, X0:X0 + w], 0, 255).astype(
-            np.uint8), al
-
-    def add_candidate(self, r, label, im):
-        r.candidates.append((label, im))
-        try:
-            if not reflection_variant(label):  # (a reflection's: its light is all there is to compare)
-                im.save(self.work / f"r{r.id}_{label.replace(' ', '')}.png")  # for comparing / debugging
-        except OSError:
-            pass
-        if not r.user_picked:
-            r.chosen = len(r.candidates) - 1
-
-    def delete_variant(self, r, idx):
-        """Drop variant idx of r for good (the project keeps no copy of it). If it was the chosen one, the variant
-        before it is chosen (none if it was the last). New variants keep counting (FLUX 5 after FLUX 4, even if FLUX
-        4 was deleted): a label is never reused. Returns the label."""
-        label = r.candidates[idx][0]
-        del r.candidates[idx]
-        for d in (r.png, r.preview, r.holes, r.hole_cache, r.scale):
-            d.pop(label, None)
-        r.png.pop(label + "#hole", None)
-        if r.chosen is not None and r.chosen >= idx:
-            r.chosen = max(0, r.chosen - 1) if r.candidates else None
-        log(f"#{r.id}: deleted variant {label}" + (f", chosen {r.chosen_label()}" if r.chosen is not None else ""))
-        return label
-
-    # -------------------------------------------------------------- engines
-    def load_sam(self):
-        """SAM 3's model on the GPU, without a photo: the window loads it while the photo is being prepared."""
-        with self._engine_lock:
-            if self.sam is None:
-                t0 = time.time()
-                self.sam = engines.SAM3(log)
-                log(f"SAM 3 loaded in {time.time() - t0:.0f}s")
-            return self.sam
-
-    def get_sam(self):
-        """SAM 3 with the photo analysed; reloaded if FLUX pushed it off the GPU."""
-        with self._engine_lock:
-            self.load_sam()
-            if getattr(self.sam, "img", None) is None and getattr(self, "base", None) is not None:
-                t0 = time.time()
-                self.sam.set_image(self.base)
-                log(f"SAM 3: photo analysed in {time.time() - t0:.1f}s")
-            return self.sam
-
-    def free_engines(self):
-        """Every model but SAM 3 off the graphics card (out of memory: Session.run_model); get_engine loads one
-        again. SAM 3 stays, as when SDXL's weights move to RAM: selecting goes on."""
-        with self._engine_lock:
-            for attr in ENGINE_ATTRS.values():
-                if getattr(self, attr) is not None:
-                    getattr(self, attr).unload()
-                    setattr(self, attr, None)
-        engines._free_gpu()
-
-    def engine_loaded(self, model):
-        if model == "osor":
-            return self.flux is not None and self.flux.osor_loaded()
-        spec = ENGINES.get(model)  # "fill" runs on FLUX's engine, kept in self.flux
-        return getattr(self, ENGINE_ATTRS[spec.engine] if spec and spec.engine else model, None) is not None
-
-    def get_engine(self, model):
-        """SDXL, RORem, FLUX or Qwen-Image on the GPU — one at a time (16 GB): switching unloads the
-        others, and SAM 3 for FLUX and Qwen-Image. OSOR is FLUX's engine with OSOR's adapter (loaded the first time).
-        A card with less memory keeps SDXL's and RORem's weights in RAM and moves them per step, or layer by layer
-        when another program leaves too little free (engines.SDXL.offload), and DAI's UNet and ControlNet
-        (engines.DAI.offload), so SAM 3 stays there and a removal still runs."""
-        with self._engine_lock:
-            cls = ENGINES[model].engine
-            name = ENGINE_ATTRS[cls]  # OSOR: FLUX's
-            for other in ENGINE_ATTRS.values():
-                if other != name and getattr(self, other) is not None:
-                    getattr(self, other).unload()
-                    setattr(self, other, None)
-            if name in ("flux", "qwen") and self.sam is not None:
-                self.sam.unload()
-                self.sam = None
-            t0 = time.time()
-            if getattr(self, name) is None:
-                setattr(self, name, getattr(engines, cls)(log))
-            if model == "osor" and not self.flux.osor_loaded():
-                self.flux.load_osor(log)
-            if time.time() - t0 > 1:
-                measured(f"{model}_load", time.time() - t0)
-            return getattr(self, name)
-
-    # -------------------------------------------------------------- generation
-    def run_lama(self, r):
-        t0 = time.time()
-        self.check_stop()
-        plan = self.tile_plan(r, "lama")
-        raw = (engines.lama(r.src, r.mask_img) if plan is None else
-               self._tiled(r, "lama", None, plan, "", r.id, progress=self.check_stop))
-        im = blend.seamless(raw, r.src, r.reg_mask, r.membrane, seed=r.id, texture=self.texture(r, "lama", plan))
-        r.prefill = Image.composite(im, r.src, r.mask_img)  # diffusion starts from this, not from the object
-        r.scale["LaMa"] = self.enlarged(r, "lama", plan)
-        self.add_candidate(r, "LaMa", im)
-        if plan is None:
-            measured("lama", time.time() - t0)
-        log(f"#{r.id} LaMa in {time.time() - t0:.1f}s")
-        return "LaMa", im
-
-    def check_stop(self, *__):
-        """Raise Stopped when the window's Stop was pressed (called at every step and square)."""
-        if self.stop.is_set():
-            raise Stopped()
-
-    def run_model(self, r, model, prompt, progress=None):
-        """One variant of `model` for r: (label, image). Session.stop ends it at its next step: Stopped, and nothing
-        is added (its number is used again by the next one)."""
-        k = r.counts.get(model, 0)
-
-        def step(i, total):
-            self.check_stop()
-            if progress:
-                progress(i, total)
-        try:
-            self.check_stop()
-            return self._run_model(r, model, prompt, step)
-        except Stopped:
-            r.counts[model] = k
-            r.holes.pop(f"{MODELS[model]} {k + 1}", None)
-            engines._free_gpu()
-            log(f"#{r.id}: stopped, {MODELS[model]} {k + 1} dropped")
-            raise
-        except Exception as e:
-            if not engines._out_of_memory(e):
-                raise
-            oom = (str(e).splitlines() or [type(e).__name__])[0][:160]
-        # out of the except: its traceback no longer holds the step's tensors on the card
-        r.counts[model] = k
-        r.holes.pop(f"{MODELS[model]} {k + 1}", None)
-        self.free_engines()
-        log(f"#{r.id}: out of video memory in {MODELS[model]} {k + 1} ({oom}): the models are off the card")
-        raise Fail(_("The graphics card ran out of memory for {model}. AI Remove has freed it: try again, or first "
-                     "close the programs using the card (games, other AI apps), or choose LaMa, which needs the "
-                     "least.", model=MODELS[model]))
-
-    def _run_model(self, r, model, prompt, progress):
-        eng = self.get_engine(model)
-        if model in REFLECTION_MODELS:
-            return self._reflection_variant(r, model, eng, progress)
-        if model == "qwen":
-            eng.hint = ", ".join(r.hints)
-        if model in DRAW_MODELS:
-            prompt = prompt.strip()
-            if not prompt:
-                raise Fail(_("Describe what to draw, in English (e.g. a wooden bench)."))
-        k = r.counts.get(model, 0) + 1
-        r.counts[model] = k
-        seed = self.seed + 97 * r.id + ENGINES[model].seed + k
-        if model == "flux":  # the text is encoded once per prompt (CPU, slow): not part of a variant's time
-            eng.embeddings(f"{prompt}, {engines.DEFAULT_PROMPT}" if prompt else engines.DEFAULT_PROMPT, log)
-        elif model in DRAW_MODELS:
-            eng.embeddings(prompt, log)
-        elif model == "osor":
-            eng.embeddings(engines.OSOR_PROMPT, log, tokens=512)
-        t0 = time.time()
-        label = f"{MODELS[model]} {k}"
-        plan = self.tile_plan(r, model)
-        if plan is not None and model == "osor":  # an oblong area: in squares, effects joined
-            effect = np.zeros(r.reg_mask.shape, np.uint8)
-            raw_fill = self._tiled(r, model, eng, plan, prompt, seed, progress, effect=effect)
-            hole = self._effect_hole(r, Image.fromarray(effect))
-            if hole is not None:
-                r.holes[label] = hole
-        elif plan is not None:  # a long removal: in squares along the hole (tiles.py)
-            raw_fill = self._tiled(r, model, eng, plan, prompt, seed, progress)
-        elif model in SDXL_LIKE:
-            # upright (SDXL_UPRIGHT); the sky the hole continues is held for the first steps (its colour is fixed
-            # after the blend)
-            up, down = (self._up, self._down) if SDXL_UPRIGHT else (lambda a: a, lambda a: a)
-            flat = self.flat(r)
-            hold = None if flat is None else (up(Image.fromarray(flat[1])), up(flat[0]))
-            raw_fill = down(eng.fill(up(r.src), up(r.mask_img), prompt, seed, strength=SDXL_STRENGTH,
-                                     progress=progress, hold=hold))
-        elif model in DRAW_MODELS:  # upright, the prompt alone, in one pass (DRAW_MODELS)
-            raw_fill = self._down(eng.fill(self._up(r.src), self._up(r.mask_img), prompt, seed, progress=progress,
-                                           log=log, draw=True))
-        elif model == "flux":
-            # FLUX sees the area as the sensor stores it (a portrait photo on its side), unlike SDXL: sideways it keeps
-            # skies clean, and upright it fills a standing, person-shaped hole with something standing — a signboard
-            # on a path (4 variants in 8), a flag on a tower's edge (2 in 8), a new woman holding the bag left outside
-            # the selection (6 in 8). Sideways: no signboards or flags, and a person once (legs, upside down).
-            raw_fill = eng.fill(r.src, r.mask_img, prompt, seed, progress=progress, log=log)
-        elif model == "qwen":
-            raw_fill = self._qwen(eng, r.src, r.mask_img, prompt, seed, progress)
-        else:  # OSOR: no prompt; it also says how far the object's shadow and reflection go
-            raw_fill, effect = self._effect_fill(model, eng, r.src, r.reg_mask, seed, progress)
-            hole = self._effect_hole(r, effect)
-            if hole is not None:
-                r.holes[label] = hole
-        hole = r.holes.get(label)
-        texture = self.texture(r, model, plan)
-        if hole is None:
-            im = blend.seamless(raw_fill, r.src, r.reg_mask, r.membrane, seed=seed, texture=texture)
-        else:
-            im = blend.seamless(raw_fill, r.src, hole, seed=seed, texture=texture)
-        # SDXL only: its colours drift (a blue sky comes out grey) and seamless() over-corrects the held sky, which
-        # match_flat puts right. RORem keeps the photo's colours: there match_flat only pulled the region towards
-        # the colours spread in from the edge, and its border showed as a ghost of the selection's shape (a bin on a
-        # wall, a pole's band in the sky, curves in a doorway: 6 of 22 removals on the bench, gone without it; a held
-        # blue sky stays within 3 levels of the photo's)
-        if model == "sdxl" and r.flat is not None:
-            im = blend.match_flat(im, r.flat[1], r.flat[0])
-        r.scale[label] = self.enlarged(r, model, plan)
-        self.add_candidate(r, label, im)
-        if plan is None:  # a tiled variant's time is the squares' (measured each)
-            measured(f"{model}_variant", (time.time() - t0) / self.pass_cost(r, model))
-        oblong = model == "qwen" and plan is None and self.pass_cost(r, model) > 1
-        log(f"#{r.id} {label} in {time.time() - t0:.0f}s"
-            + (f" ({len(plan[1])} squares of {plan[1].T} px at {plan[0]})" if plan is not None else "")
-            + (" (one pass at {}x{})".format(*eng.drawn) if oblong else "")
-            + (f" (prompt: {prompt or 'default'})" if model in ("sdxl", "flux") + DRAW_MODELS else "")
-            + (f" (removing: {eng.what})" if model == "qwen" and eng.what else "")
-            + (f" | shadow/reflection: +{int((hole & ~r.reg_mask).sum())} px" if hole is not None else ""))
-        return label, im
-
-    def _reflection_variant(self, r, model, eng, progress):
-        """A reflection removal's result ("Remove reflections"): the reflection's light, found once (the model sees
-        the area upright, as the photo is seen), taken away where the selection is and fading out around it
-        (REFLECTION_FEATHER; a whole-photo selection: everywhere), as much as its strength says (set_strength). One
-        result per removal: asked again, it is the same one."""
-        done = next(((lb, im) for lb, im in r.candidates if reflection_variant(lb)), None)
-        if done is not None:
-            return done
-        r.counts[model] = 1
-        label = f"{MODELS[model]} 1"
-        t0 = time.time()
-        if r.light is None:  # from the area rendered as floats (r.src is rounded to 8 bits, for the window)
-            srgb, __ = self.raw.render(r.box, r.gain, cfa=self.working_cfa(r))
-            up = self._up(srgb.astype(np.float32))
-            del srgb
-            clean, __ = eng.remove(up, progress)
-            r.light = engines.reflection_light(up, clean)
-            del up
-            measured(f"{model}_variant", time.time() - t0)
-        im = self._reflection_result(r, label)
-        self.add_candidate(r, label, im)
-        log(f"#{r.id} {label} in {time.time() - t0:.1f}s: the reflection's light is "
-            f"{float(r.light.mean()) / max(1e-6, float(self._reflection_area(r).mean())):.1%} of the area's; "
-            f"{round(100 * r.strength)} % of it taken away")
-        return label, im
-
-    def _reflection(self, r):
-        """(light, alpha) of a reflection removal at its area's size, sensor orientation: its light (Removal.light)
-        enlarged, and where it is taken away — the selection, fading out around it (feathered). For the DNG; kept for
-        the last removal asked about."""
-        key = (r.id, id(r.light), r.reg_mask.shape)
-        if getattr(self, "_reflection_of", (None,))[0] != key:
-            up_size = self._up(np.zeros(r.reg_mask.shape, bool)).shape[::-1]  # (width, height) upright
-            light = self._down(engines.enlarged_light(r.light, up_size))
-            self._reflection_of = (key, light, feathered(r.reg_mask, REFLECTION_FEATHER * max(r.reg_mask.shape)))
-        return self._reflection_of[1:]
-
-    def _reflection_area(self, r):
-        """A reflection removal's area for the window (Removal.small): linear light (render space, float32), as the
-        photo is seen, at base.png's size, from the data before it — through RawDNG.render_small, a whole photo in
-        ~0.5 s where demosaicing it at full size takes 4. Its gain, the first time, from it (as render's). And its
-        curve to base.png's look (Removal.lut): its result differs from the photo a little all over (a whole-photo
-        one has no "around"), so it is fitted on all of the area, the photo as it was."""
-        if r.small is None:
-            with self._area_lock:
-                lin, r.gain = self.raw.render_small(r.box, r.gain, cfa=self.working_cfa(r))
-            lin = self._up(lin)
-            Y0, Y1, X0, X1 = r.base_rect
-            size = (max(1, X1 - X0), max(1, Y1 - Y0))
-            r.small = np.clip(engines._resized(lin, size, Image.BOX), 0, None)
-            # bilinear, as a fill's curve: from values with their noise, which base.png's own development sees (box
-            # averaged: 0.3 levels further from LightCraft's render of the DNG)
-            src_o = np.asarray(Image.fromarray(SRGB16[(np.clip(lin, 0, 1) * 65535 + 0.5).astype(np.uint16)])
-                               .resize(size, Image.BILINEAR))
-            base_c = self.base_arr[Y0:Y0 + size[1], X0:X0 + size[0]]
-            r.lut = [tone_curve(src_o[..., c].ravel(), base_c[..., c].ravel()) for c in range(3)]
-        return r.small
-
-    def _reflection_result(self, r, label):
-        """A reflection removal's result as a variant: its scale (1: nothing is redrawn) and no picture — the window
-        shows it from its area and light at its strength (_reflection_preview), the raw gets that light
-        (working_cfa)."""
-        r.scale[label] = 1.0
-        return None
-
-    def set_strength(self, r, strength):
-        """How much of a reflection removal's light is taken away (0 to model_files.REFLECTION_MAX): its preview
-        and the DNG follow."""
-        r.strength = float(np.clip(strength, 0.0, engines.mf.REFLECTION_MAX))
-        r.preview.clear()
-
-    def _reflection_preview(self, r):
-        """A reflection removal at its strength in base.png's frame and look: base.png with only the change (a tone
-        curve over the whole photo would lose its local look — clarity, texture), computed at base.png's size, so
-        that the window's slider redraws it at once. What does not change with the strength is kept for the last
-        removal asked about."""
-        Y0, Y1, X0, X1 = r.base_rect
-        key = (r.id, id(r.light), id(r.small))
-        if getattr(self, "_reflection_base", (None,))[0] != key:
-            lin = self._reflection_area(r)
-            size = lin.shape[1::-1]
-            light = r.light.astype(np.float32)  # upright, as base.png
-            light = np.clip(engines._resized(light, size, Image.BICUBIC if size[0] > light.shape[1] else Image.BOX),
-                            0, None)
-            take = light * feathered(r.base_alpha > 0.5, REFLECTION_FEATHER * max(size))[..., None]
-            tabs = [r.lut[c][SRGB16] for c in range(3)]  # linear light, 16 bits -> base.png's look, per channel
-            before = self._look(tabs, lin)
-            self._reflection_base = (key, lin, take, tabs, before)
-        __, lin, take, tabs, before = self._reflection_base
-        d = self._look(tabs, lin - r.strength * take) - before
-        h, w = d.shape[:2]
-        return np.clip(self.base_arr[Y0:Y0 + h, X0:X0 + w] + d, 0, 255).astype(np.uint8)
-
-    @staticmethod
-    def _look(tabs, lin):
-        """Linear light (render space, 0..1) in base.png's look, through 16-bit tables (tabs: one per channel): a
-        whole photo in ~0.1 s, not 0.2 as through the sRGB curve itself — the same, but for a level on 0.1 % of
-        the pixels."""
-        i = (np.clip(lin, 0, 1) * 65535 + 0.5).astype(np.uint16)
-        return np.stack([tabs[c][i[..., c]] for c in range(3)], -1).astype(np.int16)
-
-    def _qwen(self, eng, src, mask, prompt, seed, progress=None, seen=None, what=None):
-        """Qwen-Image sees the area upright, as the photo is seen: it names the selection first, and on its side a
-        pole across columns was named "the overhead cable" and stayed (upright: "the floor lamp", removed). seen,
-        what: a square's condition picture and the removal's name (Session._tiled)."""
-        return self._down(eng.fill(self._up(src), self._up(mask), prompt, seed, progress=progress, log=log,
-                                   seen=None if seen is None else self._up(seen), what=what))
-
-    def _up(self, a):
-        """An area image or array (sensor orientation) as the photo is seen; PIL in, PIL out."""
-        o = np.ascontiguousarray(apply_t(np.asarray(a), self.t))
-        return Image.fromarray(o) if isinstance(a, Image.Image) else o
-
-    def _down(self, a):
-        """The inverse of _up."""
-        o = np.ascontiguousarray(invert_t(np.asarray(a), self.t))
-        return Image.fromarray(o) if isinstance(a, Image.Image) else o
-
-    def flat(self, r):
-        """The part of r's hole that continues a sky (or another flat surface) and its colours (blend.flat_region),
-        once per removal; None when it is too small to matter."""
-        if r.flat is False:
-            region, field = blend.flat_region(np.asarray(r.src), r.reg_mask, r.membrane)
-            r.flat = (region, field) if region.sum() >= max(400, 0.01 * r.reg_mask.sum()) else None
-        return r.flat
-
-    # -------------------------------------------------------------- long removals, in squares (tiles.py)
-    @staticmethod
-    def tile_seconds(model, size, refine=False):
-        """What one square takes on this PC (measured), drawn or redrawn ("Full detail")."""
-        return expected(f"{model}_{'refine' if refine else 'tile'}{size}")
-
-    def tile_plan(self, r, model, label=None, refine=False):
-        """(engine size, tiles.Plan) to fill r's hole in squares, or None for one pass as before. label: the variant
-        whose hole it is (OSOR variants have their own). For a variant: only a thin hole, only when one
-        pass would enlarge the fill more than TILE_FROM times, in squares as small as TILE_BUDGET allows. For a
-        refinement ("Full detail"): any hole, as near the engine's size as REFINE_BUDGET allows. An area longer than
-        a square (plan_region square=False) is always filled in squares, by every engine: at worst squares of its
-        short side, each as one pass would be; by Qwen-Image only beyond QWEN_ONE_PASS. Something new drawn
-        (DRAW_MODELS): always one pass, in its square area."""
-        sizes = TILE_SIZES.get(model)
-        oblong = r.reg_mask.shape[0] != r.reg_mask.shape[1]
-        if not sizes or model in DRAW_MODELS or (not refine and not oblong and model not in TILED_VARIANTS):
-            return None
-        if model == "qwen" and not refine and self.qwen_one_pass(r):
-            return None
-        own = label if label in r.holes else None
-        key = (model, refine, own)  # decided once per removal: its variants are all made alike
-        if key not in r.plans:
-            r.plans[key] = self._tile_plan(r.holes[own] if own else r.reg_mask, model, sizes, refine)
-        return r.plans[key]
-
-    @staticmethod
-    def qwen_one_pass(r):
-        """Whether Qwen-Image draws r's area in one pass, in its own shape (QWEN_ONE_PASS)."""
-        return max(r.reg_mask.shape) <= QWEN_ONE_PASS * min(r.reg_mask.shape)
-
-    @staticmethod
-    def pass_cost(r, model):
-        """What one pass of `model` over r's area takes, in passes over a square area: Qwen-Image draws an oblong area
-        in its own shape (QWEN_ONE_PASS), so its time grows with the area's length."""
-        return max(r.reg_mask.shape) / min(r.reg_mask.shape) if model == "qwen" else 1.0
-
-    def _tile_plan(self, hole, model, sizes, refine):
-        short = min(hole.shape)
-        oblong = hole.shape[0] != hole.shape[1]
-        one = sizes[0] if short <= sum(sizes) // 2 else sizes[-1]  # the size one pass uses
-        if not oblong and short <= (1.5 if refine else TILE_FROM) * one:
-            return None
-        width, length = tiles.shape(hole)
-        if not refine and not oblong and length < TILE_LONG * width:
-            return None
-        budget = REFINE_BUDGET if refine else TILE_BUDGET
-        best = None
-        if refine or model in TILED_VARIANTS:
-            for size in sizes:
-                secs = self.tile_seconds(model, size, refine)
-                for f in TILE_SCALES:
-                    T = int(size * f) // 16 * 16
-                    if T >= 0.8 * short:  # hardly better than one pass
-                        break
-                    if width > TILE_WIDE * T:  # each square must see the photo across the hole
-                        continue
-                    n = len(tiles.squares(hole, T))
-                    if n * secs <= budget:
-                        if best is None or (f, n) < best[:2]:
-                            best = (f, n, size, T)
-                        break  # larger squares only enlarge more
-        if best is None:
-            if not oblong:
-                return None
-            best = (0, 0, one, short)  # squares of the short side: each as one pass would be
-        __, __, size, T = best
-        return size, tiles.Plan(hole, T)
-
-    @staticmethod
-    def long(r):
-        """Whether r's hole is long and thin (a pole, a cable, a railing; not a person): TILE_LONG."""
-        if r.shape is None:
-            r.shape = tiles.shape(r.reg_mask)
-        width, length = r.shape
-        return length >= TILE_LONG * width
-
-    @classmethod
-    def thin(cls, r):
-        """Whether r's hole is a cord, a cable, a wire or a closely selected pole: long and at most THIN px wide."""
-        return cls.long(r) and r.shape[0] <= THIN
-
-    def variant_seconds(self, r, model):
-        """What one variant of `model` will take for r (for the progress bar)."""
-        plan = self.tile_plan(r, model)
-        if plan is None:
-            return expected("lama" if model == "lama" else f"{model}_variant") * self.pass_cost(r, model)
-        return len(plan[1]) * self.tile_seconds(model, plan[0]) + expected("tiled_blend")
-
-    def _tiled(self, r, model, eng, plan, prompt, seed, progress=None, src=None, strength=1.0, effect=None):
-        """r's raw fill made square by square (tiles.Plan.fill); src (default: the area) and strength < 1 redraw a
-        fill already in the hole. SDXL sees each square upright, with the sky it continues held. OSOR:
-        `effect` (uint8, the area's shape) gets what each square changed (their shadow and reflection maps)."""
-        size, P = plan
-        up, down = (self._up, self._down) if model in SDXL_LIKE and SDXL_UPRIGHT else (lambda a: a, lambda a: a)
-        flat = self.flat(r) if model in SDXL_LIKE and strength >= 1 else None
-        key = f"{model}_{'tile' if strength >= 1 else 'refine'}{size}"
-        what, seen = None, {}
-        t0 = time.time()
-        if model == "qwen":  # named once in the whole area, its squares read in one encoder session (Qwen.prepare)
-            area = np.asarray(r.src.convert("RGB"))
-            seen = {k: Image.fromarray(np.ascontiguousarray(area[st[0]])) for k, st in enumerate(P.steps) if st}
-            if not QWEN_SQUARES_SEE_AREA:  # only the first square: the others see the earlier squares' fill
-                seen = dict(list(seen.items())[:1])
-            what = eng.prepare(self._up(r.src), self._up(r.mask_img),
-                               [(self._up(im), self._up(Image.fromarray(P.steps[k][1].astype(np.uint8) * 255)))
-                                for k, im in seen.items()], prompt, log)
-
-        def one(img, mask, k):
-            s = seed + 7919 * k
-            if model == "flux":
-                out = eng.fill(img, mask, prompt, s, log=log, strength=strength, size=size, progress=self.check_stop)
-            elif model == "lama":
-                out = engines.lama(img, mask)
-            elif model == "qwen":
-                out = self._qwen(eng, img, mask, prompt, s, self.check_stop, seen.get(k), what)
-            elif model == "osor":
-                out, eff = self._effect_fill(model, eng, img, np.asarray(mask) > 127, s, self.check_stop)
-                sl = P.steps[k][0]
-                effect[sl] = np.maximum(effect[sl], np.asarray(eff.convert("L")))
-            else:
-                hold = None
-                if flat is not None:
-                    sl = P.steps[k][0]
-                    region = flat[0][sl] & (np.asarray(mask) > 127)
-                    if region.sum() >= 400:
-                        hold = (up(Image.fromarray(np.ascontiguousarray(flat[1][sl]))), up(region))
-                out = down(eng.fill(up(img), up(mask), prompt, s, strength=SDXL_STRENGTH if strength >= 1 else strength,
-                                    hold=hold, progress=self.check_stop))
-            return out
-        out = P.fill(r.src if src is None else src, one, progress)
-        secs = time.time() - t0
-        measured(key, secs / max(1, len(P)))  # a square with its share of the matching (blend.Membrane)
-        redrawn = "" if strength >= 1 else f", redrawn at {strength}"
-        log(f"#{r.id}: {len(P)} squares of {P.T} px ({model} at {size}{redrawn}) in {secs:.0f}s")
-        return out
-
-    @staticmethod
-    def texture(r, model, plan):
-        """Whether the blend adds texture copied from around the hole (blend.texture_field): only to a fill made in
-        one pass, as before. Along a long removal the copied patches carry the edges next to it (columns beside a
-        plain wall) into the fill as streaks — measured at every square size, 1.25x to 3.5x. Nor to an oblong area
-        drawn by Qwen-Image in one pass (QWEN_ONE_PASS): on steps next to a paved floor it added dark pits. Nor to
-        something new drawn (DRAW_MODELS): the ring's texture is the surroundings', not the new object's."""
-        return plan is None and r.reg_mask.shape[0] == r.reg_mask.shape[1] and model not in DRAW_MODELS
-
-    def refine_model(self):
-        """The engine "Full detail" redraws with: FLUX (the most detail), else SDXL; None without a GPU model."""
-        return next((m for m in ("flux", "sdxl") if engines.usable(m)), None)
-
-    @staticmethod
-    def enlarged(r, model, plan=None):
-        """How many photo pixels one pixel of a fill of `model` for r covers (1: drawn at the photo's resolution)."""
-        if plan is not None:
-            return plan[1].T / plan[0]
-        if model == "qwen":  # in the area's own shape, QWEN_SIZE on its short side
-            return min(r.reg_mask.shape) / engines.QWEN_SIZE
-        side = max(r.reg_mask.shape)
-        if model in ("flux", "osor") + DRAW_MODELS:
-            return side / (engines.FLUX_SIZES[0] if side <= sum(engines.FLUX_SIZES) // 2 else engines.FLUX_SIZES[1])
-        return side / ENGINES[model].sizes[0]
-
-    def refine_check(self, r):
-        """Whether "Full detail" would redraw r's chosen variant sharper — a long removal's variant drawn smaller than
-        the photo (more than 1.6 times), not redrawn already — and why not, for the window: (ok, why) with why one of
-        "ok", "none" (no variant chosen), "done" (redrawn already), "model" (no FLUX nor SDXL), "shape" (not a long
-        removal: in squares a person's or a car's hole gets pieces of things drawn in it), "sharp" (drawn near the
-        photo's resolution already: a reflection removal redraws nothing) or "draw" (something new drawn: DRAW_MODELS,
-        never redrawn)."""
-        label = r.chosen_label()
-        if label is None:
-            return False, "none"
-        if reflection_variant(label):
-            return False, "sharp"
-        if r.draws():
-            return False, "draw"
-        if label.endswith(REFINED):
-            return False, "done"
-        if self.refine_model() is None:
-            return False, "model"
-        if not self.long(r):
-            return False, "shape"
-        f = r.scale.get(label)  # unknown for variants of a reopened project: made in one pass
-        if f is None:
-            f = self.enlarged(r, LABEL_MODELS.get(label.split()[0], "lama"))
-        return (True, "ok") if f > 1.6 else (False, "sharp")
-
-    def can_refine(self, r):
-        return self.refine_check(r)[0]
-
-    def refine_seconds(self, r):
-        model = self.refine_model()
-        plan = self.tile_plan(r, model, r.chosen_label(), refine=True) if model else None
-        return 0.0 if plan is None else len(plan[1]) * self.tile_seconds(model, plan[0], True) + expected("tiled_blend")
-
-    def refine(self, r, prompt="", progress=None):
-        """"Full detail": r's chosen variant redrawn in squares near the engine's own size (tiles.py), at
-        REFINE_STRENGTH — what it shows stays, its detail is drawn at the photo's resolution. A new variant
-        "<label> HD", chosen. Returns (label, image) or None when there is nothing to gain."""
-        label = r.chosen_label()
-        model = self.refine_model()
-        plan = self.tile_plan(r, model, label, refine=True) if self.can_refine(r) else None
-        if plan is None:
-            return None
-        eng = self.get_engine(model)
-        if model == "flux":
-            eng.embeddings(f"{prompt}, {engines.DEFAULT_PROMPT}" if prompt else engines.DEFAULT_PROMPT, log)
-        t0 = time.time()
-        mask_img, __, __ = self.hole(r, label)
-        src = Image.composite(r.candidates[r.chosen][1], r.src, mask_img)
-        seed = self.seed + 97 * r.id + 5000 + len(r.candidates)
-        try:
-            raw = self._tiled(r, model, eng, plan, prompt, seed, progress, src=src, strength=REFINE_STRENGTH)
-        except Stopped:
-            engines._free_gpu()
-            log(f"#{r.id}: Full detail stopped")
-            raise
-        hole = r.holes.get(label)
-        if hole is None:
-            im = blend.seamless(raw, r.src, r.reg_mask, r.membrane, seed=seed, texture=self.texture(r, model, plan))
-        else:
-            im = blend.seamless(raw, r.src, hole, seed=seed, texture=self.texture(r, model, plan))
-        labels = {c[0] for c in r.candidates}
-        new, n = label + REFINED, 2
-        while new in labels:
-            new, n = f"{label}{REFINED} {n}", n + 1
-        if hole is not None:
-            r.holes[new] = hole
-        r.scale[new] = self.enlarged(r, model, plan)
-        self.add_candidate(r, new, im)
-        r.chosen = len(r.candidates) - 1
-        log(f"#{r.id} {new} in {time.time() - t0:.0f}s")
-        return new, im
-
-    def _effect_fill(self, model, eng, src, hole, seed, progress=None):
-        """OSOR on an area (sensor orientation), shown to it upright — as the photo is seen: it recognises a shadow
-        by where the light comes from and where the ground is — and turned back. Returns (image, effect) in the
-        area's orientation."""
-        img, effect = eng.fill_osor(self._up(src), self._up(Image.fromarray((hole * 255).astype(np.uint8))), seed=seed,
-                           progress=progress, log=log)
-        return self._down(img), self._down(effect)
-
-    def _effect_hole(self, r, effect):
-        """The hole of an OSOR variant: the area's hole plus what the model changed beyond it (the
-        object's shadow, its reflection), slightly grown like the object's own hole. None if that adds nothing
-        worth it. The very edge of the area stays out: the blend needs photo all around the hole."""
-        e = np.asarray(effect.convert("L")) > 127
-        side = max(e.shape)
-        e = grow(e, max(3, side // 250))
-        b = max(2, side // 100)
-        e[:b], e[-b:], e[:, :b], e[:, -b:] = False, False, False, False
-        extra = e & ~r.reg_mask
-        if extra.sum() < max(50, 0.02 * r.reg_mask.sum()):
-            return None
-        return r.reg_mask | e
-
-    def shadow_model(self):
-        """The model "Includi l'ombra" uses besides SAM 3: OSOR, when it is installed and usable."""
-        return next((m for m in engines.SHADOW_MODELS if engines.usable(m)), None)
-
-    def _shadow_pass(self, model, eng, mask_e, margin, progress=None):
-        """The model's effect map over the area around mask_e (side = margin x the object), on the whole sensor
-        frame, and whether it reaches the area's edge (the shadow goes on beyond it)."""
-        _t, box, hole = plan_region(self.raw, mask_e, self.lum_e, self.t, margin=margin)
-        srgb, __ = self.raw.render(box, None, cfa=self.working_cfa())
-        src = Image.fromarray((srgb * 255).round().astype(np.uint8))
-        __, effect = self._effect_fill(model, eng, src, hole, self.seed, progress)
-        a = np.asarray(effect.convert("L")) > 127
-        b = max(2, a.shape[0] // 50)
-        edge = np.ones_like(a)
-        edge[b:-b, b:-b] = False
-        e = np.zeros(self.raw.cfa.shape[:2], bool)  # a picture's pixels have a third axis, its colours
-        y0, y1, x0, x1 = box
-        e[y0:y1, x0:x1] = a
-        return e, box, (a & edge).sum() > 0.005 * edge.sum()
-
-    def find_shadow(self, mask_e, progress=None, margin=SHADOW_MARGIN, parts=None):
-        """"Includi l'ombra": what OSOR removes together with the selected objects — their shadows,
-        their reflections — as a bool mask in base.png's frame, outside the selection; None if there is nothing.
-        Looked for part by part (split_selection, as the removals will be made; parts: already split): in one area
-        around people all over a photo, each would be a few pixels in the model's view, and so would its shadow."""
-        model = self.shadow_model()
-        if model is None:
-            raise Fail(_("OSOR is not installed: it finds the shadow (see the installer)"))
-        parts = split_selection(mask_e, self.base_scale) if parts is None else parts
-        found = [m for m in (self._shadow_of(model, p, progress, margin) for p in parts) if m is not None]
-        if not found:
-            return None
-        m = np.logical_or.reduce(found) & ~mask_e  # one part's shadow is never another part
-        if len(parts) > 1:
-            log(f"shadow: {len(found)} of {len(parts)} parts have one, {int(m.sum())} px")
-        return m if m.any() else None
-
-    def _shadow_of(self, model, mask_e, progress, margin):
-        """One part's shadow (find_shadow). Its area is the size of a removal's: the smaller the object is in the
-        model's 512/768 px view, the less it sees of its shadow. When the shadow reaches the area's edge, once more in
-        a larger area."""
-        t0 = time.time()
-        eng = self.get_engine(model)
-        e, box, beyond = self._shadow_pass(model, eng, mask_e, margin, progress)
-        if beyond:
-            e2, box2, __ = self._shadow_pass(model, eng, mask_e, margin * 1.6, progress)
-            if box2[1] - box2[0] > box[1] - box[0]:  # not already the whole photo's height or width
-                log("shadow: it goes beyond the area, looked again in a larger one")
-                e, box = e2, box2
-        y0, y1, __, __ = box
-        # the effect map is coarse (OSOR: 1/8 of its 512/768 px view): the band of one
-        # or two of its cells around the object is its blur, not a shadow
-        side = y1 - y0
-        view = engines.FLUX_SIZES[0] if side <= sum(engines.FLUX_SIZES) // 2 else engines.FLUX_SIZES[1]
-        cell = side / (view / 8)
-        band_px = max(2, int(round(1.5 * cell * self.base_scale)))
-        eff = self._sensor_to_base(e) & ~mask_e
-        band = grow(mask_e, band_px) & ~mask_e
-        m = eff & ~band
-        lab, n = ndi.label(m)
-        if n:  # specks are not a shadow
-            sizes = ndi.sum(m, lab, range(1, n + 1))
-            keep = np.zeros(n + 1, bool)
-            keep[1:] = sizes >= max(30, 0.01 * mask_e.sum())
-            m = keep[lab]
-        if m.any():
-            m |= eff & band & grow(m, band_px)  # the band only where a shadow crosses it, joining it to the object
-        measured("shadow", time.time() - t0)
-        log(f"shadow ({MODELS[model]}): {int(m.sum())} px next to a {int(mask_e.sum())} px selection, "
-            f"in {time.time() - t0:.1f}s")
-        return m if m.any() else None
-
     # -------------------------------------------------------------- output
+    def left_out_note(self):
+        """What the photo's file has and its result does not (ImageFile.left_out), to add to "saved"; "" if nothing."""
+        lost = getattr(self.raw, "left_out", None)
+        return " · " + _("without {what}", what=", ".join(lost)) if lost else ""
+
     @property
     def out_format(self):
         """What the result is: 'DNG' for a RAW, else the picture's own format ('JPEG', 'PNG', ...)."""
         path = getattr(self, "src_path", None) or self.file
         return (imagefile.format_of(path) if path else None) or "DNG"
 
+    @not_cut
     def write_all(self):
         """The photo with every removal's chosen fill, always into the same <stem>-AIRemove.dng (a picture: .jpg,
         .png… as the original): created, stacked and given the original's development the first time; afterwards
         rewritten and reloaded in LightCraft (its own edits kept). A photo opened on its own: only written next to it.
         The project file is saved with it. Returns (path, photo id, updated?)."""
         rs = [r for r in self.removals if not r.deleted and r.chosen is not None]
-        if not rs:
+        if not rs and not self.unsaved():
             raise Fail(_("No removal to save."))
         for r in rs:  # the areas of a reopened project, rendered now: not part of the save's time
             self.ensure_area(r)
         t0 = time.time()
+        picks = picks_of(rs)  # what is written: a variant chosen while it is, is not saved
         cfa = self.working_cfa()
         update = self.dng_path is not None and self.dng_path.exists()
         suffix = ".dng" if isinstance(self.raw, RawDNG) else self.src_path.suffix
         out = (self.dng_path if update else
                unique_path(self.src_path.with_name(f"{self.src_path.stem}-AIRemove{suffix}")))
-        tmp = out.with_name(out.stem + ".tmp" + out.suffix)
-        self.raw.write_cfa(str(tmp), cfa, [r.box for r in rs])
-        if isinstance(self.raw, RawDNG):  # the app's DNG export has no EXIF: the original's, back in (exifcopy)
-            try:
-                log(f"EXIF from {self.src_path.name}: " + exifcopy.copy_exif(self.src_path, tmp))
-            except Exception as e:  # the metadata never costs the save
-                log(f"EXIF not copied from {self.src_path.name}: {e!r}")
+        tmp = out.with_name(f"{out.stem}.{os.getpid()}.tmp{out.suffix}")  # this process's, as the project's
         try:
-            os.replace(tmp, out)
-        except PermissionError:
-            tmp.unlink(missing_ok=True)
-            raise Fail(_("{file} is locked by another program: close it and save again.", file=out.name))
+            self.raw.write_cfa(str(tmp), cfa, [r.box for r in rs])
+            if isinstance(self.raw, RawDNG):  # the app's DNG export has no EXIF: the original's, back in (exifcopy)
+                try:
+                    log(f"EXIF from {self.src_path.name}: " + exifcopy.copy_exif(self.src_path, tmp))
+                except Exception as e:  # the metadata never costs the save
+                    log(f"EXIF not copied from {self.src_path.name}: {e!r}")
+            try:
+                system.replace_file(tmp, out)
+            except PermissionError:
+                raise Fail(_("{file} is locked by another program: close it and save again.", file=out.name))
+        finally:
+            tmp.unlink(missing_ok=True)  # left only when the save failed
         noise = (f" | rumore sensore var={self.raw.cached_noise()[0]:.2f}*S+{self.raw.cached_noise()[1]:.0f}"
                  if isinstance(self.raw, RawDNG) else "")
         log(f"{'updated' if update else 'written'} {out} | removals: "
@@ -2655,6 +1380,7 @@ class Session:
                 self.save_project()
                 raise
         self.dng_path, self.dng_id = out, nid
+        self.safe = self.written = picks
         self.save_project()
         measured("save", time.time() - t0)
         return out, nid, update
@@ -2666,13 +1392,12 @@ class Session:
         if update and self.dng_id:
             try:
                 inf = self.lc.one("photo.inspect", {"id": self.dng_id})
-                same = os.path.normcase(os.path.abspath(inf["source"]["path"])) == os.path.normcase(str(out.resolve()))
-                nid = self.dng_id if same and not inf.get("deleted") else None
+                nid = self.dng_id if same_file(inf["source"]["path"], out) and not inf.get("deleted") else None
             except Fail:
                 nid = None
         if nid is not None:
-            self.lc.run([{"command": "photo.reload", "params": {"ids": [nid]}},
-                         {"command": "library.select", "params": {"ids": [nid], "active": nid}}])
+            must(self.lc, [{"command": "photo.reload", "params": {"ids": [nid]}},
+                           {"command": "library.select", "params": {"ids": [nid], "active": nid}}], "photo.reload")
             log(f"reloaded in {self.lc.name} (id {nid})")
         else:
             nid = import_stacked(self.lc, self.pid, self.info, out, drop=drop)
@@ -2683,6 +1408,11 @@ class Session:
         if self.raw is not None:
             self.raw.close()
             self.raw = None
+
+
+for _a in ["sam", *ENGINE_ATTRS.values()]:
+    setattr(Session, _a, _held(_a))
+del _a
 
 
 def check():
@@ -2864,20 +1594,22 @@ def run():
     code = 1
     try:
         code = main() or 0
-    except Fail as e:
-        log("ERROR:", e)
+    except Exception as e:
+        said = in_words(e)  # any error: or the window would just not open, and --auto's caller get no answer
+        if isinstance(e, Fail):
+            log("ERROR:", e)
+        else:
+            log("ERROR:", traceback.format_exc())
+            traceback.print_exc()
         if "--auto" in sys.argv or "--check" in sys.argv:  # no window: the caller reads stdout
-            print(json.dumps({"ok": False, "error": str(e)}), flush=True)  # ASCII, as --check's
+            print(json.dumps({"ok": False, "error": said}), flush=True)  # ASCII, as --check's
         else:
             try:
                 import tkinter as tk
                 from tkinter import messagebox
-                r = tk.Tk(); r.withdraw(); messagebox.showerror("AI Remove", str(e)); r.destroy()
+                r = tk.Tk(); r.withdraw(); messagebox.showerror("AI Remove", said); r.destroy()
             except Exception:
                 pass
-    except Exception:
-        log("ERROR:", traceback.format_exc())
-        traceback.print_exc()
     # never through the normal shutdown once torch has touched the GPU: ROCm can hang in it (system.hard_exit)
     system.hard_exit(code)
 

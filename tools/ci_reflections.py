@@ -90,10 +90,12 @@ def neighbour_noise(cfa, sl):
 def run(d, out):
     sys.path.insert(0, str(d / "airemove"))
     import airemove as ar
+    import kept
     import project
+    from geometry import feathered
     from rawdng import XYZD50_TO_SRGB
 
-    ar.measured = lambda key, seconds: None  # the stand-in's times are not DAI's: the install's estimates stay
+    kept.TIMINGS = out / "timings.json"  # the stand-in's times are not DAI's: the install's estimates stay
     photos, work = out / "photos", out / "work"
     photos.mkdir(parents=True, exist_ok=True)
     work.mkdir(parents=True, exist_ok=True)
@@ -192,8 +194,8 @@ def run(d, out):
     m[200:600, 300:900] = True
     m[650:700, 100:1200] = True
     exact = np.clip(ar.ndi.gaussian_filter(m.astype(np.float32), 13, mode="nearest"), 0, 1)
-    err = float(np.abs(ar.feathered(m, 13) - exact).max())
-    expect(err < 0.01 and ar.feathered(np.ones((40, 60), bool), 13).min() == 1,
+    err = float(np.abs(feathered(m, 13) - exact).max())
+    expect(err < 0.01 and feathered(np.ones((40, 60), bool), 13).min() == 1,
            f"a selection's fading edge within {err:.4f} of the exact one, a whole photo's 1 everywhere")
 
     # a project saved before the slider: a variant per strength (75, 100, 50, 125 %), the second one chosen

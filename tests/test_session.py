@@ -82,9 +82,34 @@ def test_result_kept_when_the_app_step_fails(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir() if "AIRemove" in p.name) == ["IMG_1-AIRemove.jpg"]
 
 
+class FullDisk:
+    def write_cfa(self, path, cfa, boxes):
+        Path(path).write_bytes(b"half")
+        raise OSError(28, "No space left on device")
+
+
+def test_a_save_that_fails_leaves_nothing_behind(tmp_path):
+    photo = tmp_path / "IMG_1.jpg"
+    photo.write_bytes(b"x")
+    s = saving(photo)
+    s.raw = FullDisk()
+    with pytest.raises(OSError):
+        A.Session.write_all(s)
+    assert [p.name for p in tmp_path.iterdir()] == ["IMG_1.jpg"]
+
+
+def test_a_projects_other_version_kept_aside_is_said(tmp_path, monkeypatch):
+    told = []
+    s = types.SimpleNamespace(_proj_lock=threading.Lock(), state=tuple, project_error=None, on_project_error=told.append,
+                              src_path=tmp_path / "IMG_1.jpg")
+    monkeypatch.setattr(A.project, "save", lambda session: tmp_path / "IMG_1.jpg.airemove.bak")
+    A.Session.save_project(s)
+    assert len(told) == 1 and "IMG_1.jpg.airemove.bak" in told[0]
+
+
 def test_failed_project_save_told_once(tmp_path, monkeypatch):
     told = []
-    s = types.SimpleNamespace(_proj_lock=threading.Lock(), project_error=None, on_project_error=told.append,
+    s = types.SimpleNamespace(_proj_lock=threading.Lock(), state=tuple, project_error=None, on_project_error=told.append,
                               src_path=tmp_path / "IMG_1.jpg")
 
     def full(session):
@@ -118,6 +143,9 @@ class Card:
 
     def free_engines(self):
         self.freed.append(True)
+
+    def on_card(self, *a):
+        return A.Session.on_card(self, *a)
 
 
 def test_out_of_memory_frees_the_card_and_says_what_to_do():

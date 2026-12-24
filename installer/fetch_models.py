@@ -9,9 +9,12 @@ MODEL_OK <name> | MODEL_FAIL <name> <why>.
                   [--paths '{"part": "folder", ...}']    (HF_TOKEN for gated ones)
 """
 import argparse
+import contextlib
+import errno
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -41,6 +44,41 @@ def link_tree(src, dst):
                 system.link_or_copy(f, t)
                 n += 1
     return n
+
+
+@contextlib.contextmanager
+def unfinished(folder):
+    """folder is marked while its files come: cut short, it is not taken for the model (model_files.part_ok), however
+    many of them are there already."""
+    folder.mkdir(parents=True, exist_ok=True)
+    mark = folder / mf.PARTIAL
+    mark.write_text("")
+    yield
+    mark.unlink()
+
+
+RETRY = (5, 20)  # s before each new try of a download that a network error stopped
+
+
+def for_good(e):
+    """An error another try would meet again: a refusal (no licence, no such file), a full disk, a bug."""
+    status = getattr(getattr(e, "response", None), "status_code", None)
+    if status is not None:
+        return 400 <= status < 500 and status not in (408, 429)
+    return getattr(e, "errno", None) == errno.ENOSPC or isinstance(e, (TypeError, ValueError, LookupError, ImportError))
+
+
+def download(spec, folder, token):
+    """The part's files from Hugging Face; the ones already there are not downloaded again."""
+    from huggingface_hub import snapshot_download
+    for wait in RETRY + (None,):
+        try:
+            return snapshot_download(spec.repo, allow_patterns=spec.get, local_dir=str(folder), token=token or None)
+        except Exception as e:
+            if wait is None or for_good(e):
+                raise
+            print("  " + _("the download stopped ({error}): again in {n} s", error=type(e).__name__, n=wait), flush=True)
+            time.sleep(wait)
 
 
 def sam3_from_lightcraft(dest):
@@ -85,15 +123,16 @@ def fetch(dest, model, token, other, paths):
                 print("  " + _("{model}: {part} used from your folder {dir}", model=model, part=part, dir=where))
             continue
         if other and mf.part_ok(part, other / part):
-            n = link_tree(other / part, dest / part)
+            with unfinished(dest / part):
+                n = link_tree(other / part, dest / part)
             print("  " + _("{model}: {part} taken from {dir} ({n} files linked)", model=model, part=part, dir=other,
                            n=n))
             continue
         if part == "sam3" and sam3_from_lightcraft(dest):
             continue
-        from huggingface_hub import snapshot_download
         print("  " + _("{model}: downloading {repo} …", model=model, repo=spec.repo), flush=True)
-        snapshot_download(spec.repo, allow_patterns=spec.get, local_dir=str(dest / part), token=token or None)
+        with unfinished(dest / part):
+            download(spec, dest / part, token)
         if part == "sam3":
             sam3_to_lightcraft(dest / part, token)
     missing = [p for p in mf.MODELS[model].parts if not mf.part_ok(p, mf.part_dir(p, dest, paths))]

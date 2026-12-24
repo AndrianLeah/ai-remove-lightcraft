@@ -95,8 +95,9 @@ embedded preview, which would still show what was removed.
 - **JPEG** is saved with the original's own compression settings: pixels outside the removal move by a level or two,
   invisibly.
 - **PNG, TIFF and lossless WebP** are saved losslessly; 16-bit TIFFs stay 16-bit.
-- **HEIC** loses its depth map and other extra images.
-- A 16-bit colour PNG, a CMYK picture or an animated one does not open (the message says what to do).
+- **HEIC** loses its depth map and other extra images; a JPEG its HDR gain map, a TIFF its other pages. Saving says so.
+- A 16-bit colour PNG, a CMYK picture, an animated one or one over 400 megapixels does not open (the message says what
+  to do).
 
 ## The panel
 
@@ -455,7 +456,8 @@ LightCraft and Chromaforge do it. To add a language:
 | **macOS** | `Uninstall AI Remove.command` in `~/AIRemove` |
 | **Linux** | `uninstall.sh` in `~/AIRemove` |
 
-Uninstalling removes the app, its models and the settings it added to LightCraft and Chromaforge. Your photos, the
+Uninstalling removes the app, its models and the settings it added to LightCraft and Chromaforge: the external editor
+and shortcut you had there before come back. Close AI Remove first, as before an update. Your photos, the
 DNGs it made, the `.airemove` projects and any files of your own in its folder stay.
 
 ## Privacy and security
@@ -473,8 +475,8 @@ Uninstalling turns the channels off.
 
 | Path | What |
 |---|---|
-| `airemove/` | The app: `airemove.py` (session, RAW pipeline, CLI; its errors in `errors.py`, the bridge to LightCraft and Chromaforge in `lc.py`, orientations and masks in `geometry.py`), `ui.py` (Tk window; its look, model tables and widgets in `uitheme.py`, `uimodels.py`, `uiwidgets.py`; a generation's progress, the panel's too, in `progress.py`), `engines.py` (SAM 3, LaMa, SDXL, FLUX), `model_files.py` (each model's files, sizes and licence, and where they are), `rawdng.py` (DNG read/write, sensor noise), `imagefile.py` (JPEG, PNG, TIFF, WebP, HEIC, AVIF read/write, with the same calls), `blend.py` (seamless blending), `project.py` (`.airemove` files), `system.py` (per-OS paths; `Host`: each app's names old and new, ports, token, settings, program and command line), `panel.py` (the panel beside the app), `settings.py` (the Settings window), `i18n.py` + `locales/` (translations) |
-| `installer/` | `bootstrap.ps1` / `bootstrap.sh` (fetch uv, then run `install.py`), `install.py` (standard library only), `fetch_models.py` |
+| `airemove/` | The app: `airemove.py` (session, RAW pipeline, CLI; a removal's area and its place in the photo in `removal.py` and `areas.py`, its variants in `fills.py`, the models' table in `modelspecs.py`, the ones loaded in `holder.py`; its errors in `errors.py`, the bridge to LightCraft and Chromaforge in `lc.py`, orientations and masks in `geometry.py`, file names in `names.py`, the log, times and choices kept in `work/` in `kept.py`), `ui.py` (Tk window; its look, model tables and widgets in `uitheme.py`, `uimodels.py`, `uiwidgets.py`; the selection in `selection.py`; a generation's parts and their progress, the panel's too, in `generation.py` and `progress.py`), `engines.py` (SAM 3, LaMa, SDXL, FLUX), `model_files.py` (each model's files, sizes and licence, and where they are), `rawdng.py` (DNG read/write, sensor noise), `imagefile.py` (JPEG, PNG, TIFF, WebP, HEIC, AVIF read/write, with the same calls), `blend.py` (seamless blending), `project.py` (`.airemove` files), `system.py` (per-OS paths; `Host`: each app's names old and new, ports, token, settings, program and command line), `panel.py` (the panel beside the app), `settings.py` (the Settings window), `i18n.py` + `locales/` (translations) |
+| `installer/` | `bootstrap.ps1` / `bootstrap.sh` (fetch uv, then run `install.py`), `install.py` (the steps, status, uninstall; standard library only, as the modules it uses: `console.py`, `folder.py`, `computer.py`, `pyenv.py`, `choosing.py`, `launchers.py`, `hookup.py`), `fetch_models.py` |
 | `mcp/` | The MCP server and its launchers |
 | `assets/icon/` | The icon, and how it was made ([assets/icon/README.md](assets/icon/README.md)) |
 | `tests/` | Unit tests (pytest) of what needs no model and no app: projects, the result's file, tiles, blending, orientation, the shared settings files, the installer's and the MCP server's checks, the window's event loops. `python -m pytest tests`; not in the release packages |

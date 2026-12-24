@@ -110,3 +110,93 @@ def test_failed_save_leaves_no_temp_file(photo, monkeypatch):
         project.save(session(photo, [removal(np.random.default_rng(3))]))
     assert sorted(p.name for p in photo.parent.iterdir()) == ["IMG_1.jpg", "IMG_1.jpg.airemove"]
     assert project.path_for(photo).read_bytes() == before
+
+
+# ------------------------------------------------------------------------------------------------ never lost
+def locked_reads(monkeypatch, times):
+    """The project held by another program for its next `times` reads."""
+    left, real = [times], zipfile.ZipFile
+
+    def open_zip(file, *a, **k):
+        if left[0] and not a and str(file).endswith(".airemove"):
+            left[0] -= 1
+            raise PermissionError(13, "in use")
+        return real(file, *a, **k)
+
+    monkeypatch.setattr(project.zipfile, "ZipFile", open_zip)
+    monkeypatch.setattr(project.time, "sleep", lambda s: None)
+
+
+def test_a_project_whose_areas_are_not_this_photos_is_set_aside(photo):
+    """The same photo read by another app may come with other borders: its areas would land elsewhere, or fall."""
+    r = removal(np.random.default_rng(1))
+    s = session(photo, [r])
+    project.save(s)
+    y0, y1, x0, x1 = r.box
+    assert len(project.load(photo, frame=(y1, x1))[1]) == 1
+    assert project.load(photo, frame=(y1 - 1, x1)) is None
+    assert project.path_for(photo).with_name(photo.name + ".airemove.bak").exists()
+
+
+def test_a_project_in_use_for_a_moment_is_read(photo, monkeypatch):
+    project.save(session(photo, [removal(np.random.default_rng(4))]))
+    locked_reads(monkeypatch, 2)
+    assert len(project.load(photo, lambda *a: None)[1]) == 1
+
+
+def test_a_project_that_stays_in_use_is_never_taken_for_none(photo, monkeypatch):
+    """None would start a new project, and its first save would write over this one."""
+    project.save(session(photo, [removal(np.random.default_rng(4))]))
+    before = project.path_for(photo).read_bytes()
+    locked_reads(monkeypatch, 10 ** 6)
+    with pytest.raises(A.Fail) as e:
+        project.load(photo, lambda *a: None)
+    monkeypatch.undo()
+    assert "IMG_1.jpg.airemove" in str(e.value) and project.path_for(photo).read_bytes() == before
+
+
+def test_a_project_that_cannot_be_set_aside_is_never_taken_for_none(photo, monkeypatch):
+    p = project.path_for(photo)
+    p.write_bytes(b"not a zip")
+
+    def locked(a, b):
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(project.os, "replace", locked)
+    with pytest.raises(A.Fail):
+        project.load(photo, lambda *a: None)
+
+
+def ids(path):
+    with zipfile.ZipFile(path) as z:
+        return [e["id"] for e in json.loads(z.read("project.json"))["removals"]]
+
+
+def test_what_another_window_saved_is_kept_aside(photo):
+    rng = np.random.default_rng(5)
+    first, second = removal(rng), removal(rng)
+    first.id, second.id = 1, 2
+    one, two = session(photo), session(photo)  # the same photo open twice, with no project yet
+    one.removals.append(first)
+    assert project.save(one) is None
+    two.removals.append(second)
+    kept = project.save(two)
+    assert ids(project.path_for(photo)) == [2] and ids(kept) == [1]
+    assert project.save(two) is None  # its own from now on
+    assert len(list(photo.parent.glob("*.bak*"))) == 1
+
+
+def test_a_reopened_project_is_its_own(photo):
+    project.save(session(photo, [removal(np.random.default_rng(6))]))
+    meta, __ = project.load(photo, lambda *a: None)
+    again = session(photo, [removal(np.random.default_rng(7))])
+    again.project_rev = meta["rev"]
+    assert project.save(again) is None
+
+
+def test_a_project_of_an_earlier_version_is_its_own(photo):
+    """Saved before projects had a number of their own: reopened and saved again, nothing is set aside."""
+    zipped(project.path_for(photo), {"raw": {"name": photo.name, "size": photo.stat().st_size}, "removals": []})
+    s = session(photo, [removal(np.random.default_rng(8))])
+    s.project_rev = project.load(photo, lambda *a: None)[0].get("rev")
+    assert project.save(s) is None
