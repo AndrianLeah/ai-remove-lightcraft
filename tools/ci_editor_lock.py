@@ -3,9 +3,9 @@ tools/ci_smoke.py check runs this. LightCraft from storytold/lightcraft#2638 on 
 programs Edit In starts (Settings > External Editing): `ui.set` refuses settings.externalEditor. Its ui.json, read
 when it starts, still takes them while it is closed.
 
-A fake app answers the installer's control-channel requests (install.lc_request), says whether it runs
-(install.lc_running) and keeps its ui.json in a temporary folder; nothing of the computer's own apps, variables or
-settings is touched (install.set_control_port is a stub).
+A fake app answers the installer's control-channel requests (hookup.lc_request), says whether it runs
+(hookup.lc_running) and keeps its ui.json in a temporary folder; nothing of the computer's own apps, variables or
+settings is touched (hookup.set_control_port is a stub).
   - set up while it is open, with --yes: "pending" (close it, run the configuration again); no shortcut set, which
     would start the editor the app had; its ui.json untouched;
   - the same, asked: the user closes it, then its ui.json gets the editor and the shortcut;
@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "installer"))
 sys.path.insert(0, str(ROOT / "airemove"))
 import i18n  # noqa: E402
-import install  # noqa: E402
+import hookup  # noqa: E402
 import system  # noqa: E402
 
 i18n.set_language("en")
@@ -95,10 +95,10 @@ class FakeApp:
 
 
 def use(app):
-    install.lc_request = app.request
-    install.lc_running = lambda host=system.LIGHTCRAFT: app.running
-    install.ui_json = lambda host=system.LIGHTCRAFT: app.ui_json
-    install.set_control_port = lambda port, cfg, host=system.LIGHTCRAFT: ["(stub)"]
+    hookup.lc_request = app.request
+    hookup.lc_running = lambda host=system.LIGHTCRAFT: app.running
+    hookup.ui_json = lambda host=system.LIGHTCRAFT: app.ui_json
+    hookup.set_control_port = lambda port, cfg, host=system.LIGHTCRAFT: ["(stub)"]
     builtins.input = app.ask
 
 
@@ -112,7 +112,7 @@ said.lines = []
 
 
 def main():
-    install.out.write = lambda text: said.lines.append(text)
+    hookup.out.write = lambda text: said.lines.append(text)
     with tempfile.TemporaryDirectory() as t:
         d = Path(t) / "AI Remove"
         d.mkdir()
@@ -123,7 +123,7 @@ def main():
         app = FakeApp(t, editor="DxO PhotoLab")
         use(app)
         cfg = {}
-        state, msg = install.configure_lightcraft(d, cfg, editor, yes=True)
+        state, msg = hookup.configure_lightcraft(d, cfg, editor, yes=True)
         expect(state == "pending" and cfg["lightcraft"] == "pending", f"--yes: pending ({msg})")
         expect("close it, then run the configuration again" in msg, "it says to close the app and run it again")
         expect("does not let another program change its external editor" in said(), "it says why")
@@ -132,59 +132,59 @@ def main():
 
         app = FakeApp(t, editor="DxO PhotoLab", closes_when_asked=True)
         use(app)
-        state, msg = install.configure_lightcraft(d, {}, editor, yes=False)
+        state, msg = hookup.configure_lightcraft(d, {}, editor, yes=False)
         expect(state == "done" and not app.running, f"asked: closed by the user, then done ({msg})")
-        expect(app.file()["externalEditor"] == editor and km(app).get(install.EDIT_COMMAND) == install.SHORTCUT,
+        expect(app.file()["externalEditor"] == editor and km(app).get(hookup.EDIT_COMMAND) == hookup.SHORTCUT,
                "its ui.json has this AI Remove and the shortcut")
         said()
 
         print("an update while the app is open and locked, the editor already this install's")
         app = FakeApp(t, editor=editor)
         use(app)
-        state, msg = install.configure_lightcraft(d, {}, editor, yes=True)
+        state, msg = hookup.configure_lightcraft(d, {}, editor, yes=True)
         expect(state == "done" and app.running, f"set at once ({msg})")
-        expect(app.settings["keymap"].get(install.EDIT_COMMAND) == install.SHORTCUT, "the shortcut set live")
+        expect(app.settings["keymap"].get(hookup.EDIT_COMMAND) == hookup.SHORTCUT, "the shortcut set live")
         said()
 
         print("an app from before the lock")
         app = FakeApp(t, editor="DxO PhotoLab", locked=False)
         use(app)
-        state, msg = install.configure_lightcraft(d, {}, editor, yes=True)
+        state, msg = hookup.configure_lightcraft(d, {}, editor, yes=True)
         expect(state == "done" and app.settings["externalEditor"] == editor, f"set at once, as before ({msg})")
         said()
 
         cfg = {"editor": editor}
         print("removed while the app is open and locked")
         app = FakeApp(t, editor=editor)
-        app.settings["keymap"][install.EDIT_COMMAND] = install.SHORTCUT
+        app.settings["keymap"][hookup.EDIT_COMMAND] = hookup.SHORTCUT
         use(app)
-        install.unhook(d, cfg, yes=True)
+        hookup.unhook(d, cfg, yes=True)
         text = said()
         gone = "external editor and shortcut removed"
         expect(gone not in text, f'never "{gone}" when it was refused')
         expect("remove the external editor yourself in Settings > External Editing" in text,
                "the user is told where to remove it")
-        expect(install.EDIT_COMMAND not in app.settings["keymap"], "the shortcut cleared: it would start what is gone")
+        expect(hookup.EDIT_COMMAND not in app.settings["keymap"], "the shortcut cleared: it would start what is gone")
         expect(app.settings["externalEditor"] == editor, "the editor still there, as the app said")
 
         app = FakeApp(t, editor=editor, closes_when_asked=True)
-        app.settings["keymap"][install.EDIT_COMMAND] = install.SHORTCUT
+        app.settings["keymap"][hookup.EDIT_COMMAND] = hookup.SHORTCUT
         use(app)
-        install.unhook(d, cfg, yes=False)
+        hookup.unhook(d, cfg, yes=False)
         text = said()
         expect(gone in text, "asked: closed by the user, then removed")
-        expect(app.file()["externalEditor"] == "" and install.EDIT_COMMAND not in km(app), "its ui.json cleared")
+        expect(app.file()["externalEditor"] == "" and hookup.EDIT_COMMAND not in km(app), "its ui.json cleared")
 
         print("removed from an app from before the lock")
         app = FakeApp(t, editor=editor, locked=False)
         use(app)
-        install.unhook(d, cfg, yes=True)
+        hookup.unhook(d, cfg, yes=True)
         expect(gone in said() and app.settings["externalEditor"] == "", "cleared at once")
 
         print("an editor that is not this install's")
         app = FakeApp(t, editor="DxO PhotoLab")
         use(app)
-        install.unhook(d, cfg, yes=True)
+        hookup.unhook(d, cfg, yes=True)
         expect("not this installation, left as it is" in said() and app.settings["externalEditor"] == "DxO PhotoLab",
                "left alone")
     print("all checks passed")

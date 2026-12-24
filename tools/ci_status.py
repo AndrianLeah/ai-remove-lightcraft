@@ -3,7 +3,7 @@ this checkout, runs before the install.
 
 On Windows a program that has the file open makes the installer's replace of it fail (PermissionError, WinError 5;
 opening it with FILE_SHARE_DELETE does not help). On 2026-10-20 that stopped an install at step 2/7 with a traceback: a
-Get-Content poll was reading the file at that moment. With installer/install.py's Out and the MCP server's read_json,
+Get-Content poll was reading the file at that moment. With installer/console.py's Out and the MCP server's read_json,
 in this process:
 - a thread opens the file and holds it a moment, over and over (a fast poll), while Out.status() writes it 200 times:
   no write raises; on Windows the replace was refused at least once (the check met the race; where a rename replaces
@@ -26,8 +26,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "installer"))
+sys.path.insert(0, str(ROOT / "airemove"))
 sys.path.insert(0, str(ROOT / "mcp"))
-import install  # noqa: E402  (prints nothing on import)
+import console  # noqa: E402  (prints nothing on import)
 import airemove_mcp  # noqa: E402
 
 WIN = sys.platform == "win32"
@@ -156,7 +157,7 @@ def mcp_reads(out, p):
 def main():
     print(f"status writes and reads ({sys.platform}, Python {sys.version.split()[0]})", flush=True)
     with tempfile.TemporaryDirectory() as tmp:
-        out = install.Out()
+        out = console.Out()
         out.attach(Path(tmp))
         p = out.status_file
         out.status("running", "first")

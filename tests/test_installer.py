@@ -6,14 +6,18 @@ import types
 
 import pytest
 
+import choosing
+import console
+import hookup
 import install as I
+import pyenv
 import system
 
 
 @pytest.fixture
 def ui_json(tmp_path, monkeypatch):
     p = tmp_path / "ui.json"
-    monkeypatch.setattr(I, "ui_json", lambda host: p)
+    monkeypatch.setattr(hookup, "ui_json", lambda host: p)
     return p
 
 
@@ -21,29 +25,29 @@ def ui_json(tmp_path, monkeypatch):
 def test_ui_json_that_holds_no_settings_is_refused(ui_json, text):
     ui_json.write_text(text)
     with pytest.raises(ValueError):
-        I.edit_ui_json("ed", host=system.LIGHTCRAFT)
+        hookup.edit_ui_json("ed", host=system.LIGHTCRAFT)
     assert ui_json.read_text() == text
 
 
 def test_ui_json_set_and_cleared(ui_json):
     ui_json.write_text(json.dumps({"settings": {"theme": "dark", "keymap": {"other": "Ctrl+K"}}}))
-    assert I.edit_ui_json("C:/AI Remove.exe", host=system.LIGHTCRAFT)
+    assert hookup.edit_ui_json("C:/AI Remove.exe", host=system.LIGHTCRAFT)
     st = json.loads(ui_json.read_text())["settings"]
     assert st["externalEditor"] == "C:/AI Remove.exe" and st["theme"] == "dark"
-    assert st["keymap"] == {"other": "Ctrl+K", I.EDIT_COMMAND: I.SHORTCUT}
-    assert not I.edit_ui_json("", remove=lambda editor: False, host=system.LIGHTCRAFT)  # not ours: left
-    assert I.edit_ui_json("", remove=lambda editor: True, host=system.LIGHTCRAFT)
+    assert st["keymap"] == {"other": "Ctrl+K", hookup.EDIT_COMMAND: hookup.SHORTCUT}
+    assert not hookup.edit_ui_json("", remove=lambda editor: False, host=system.LIGHTCRAFT)  # not ours: left
+    assert hookup.edit_ui_json("", remove=lambda editor: True, host=system.LIGHTCRAFT)
     st = json.loads(ui_json.read_text())["settings"]
     assert st["externalEditor"] == "" and st["keymap"] == {"other": "Ctrl+K"}
 
 
 def test_broken_ui_json_leaves_the_app_pending(ui_json, tmp_path, monkeypatch):
-    monkeypatch.setattr(I, "set_control_port", lambda port, cfg, host: ["set"])
-    monkeypatch.setattr(I, "lc_request", lambda *a, **k: None)
-    monkeypatch.setattr(I, "wait_closed", lambda host, yes: True)
+    monkeypatch.setattr(hookup, "set_control_port", lambda port, cfg, host: ["set"])
+    monkeypatch.setattr(hookup, "lc_request", lambda *a, **k: None)
+    monkeypatch.setattr(hookup, "wait_closed", lambda host, yes: True)
     ui_json.write_text("[1]")
     cfg = {}
-    state, msg = I.configure_lightcraft(tmp_path, cfg, "C:/AI Remove.exe", True, system.LIGHTCRAFT)
+    state, msg = hookup.configure_lightcraft(tmp_path, cfg, "C:/AI Remove.exe", True, system.LIGHTCRAFT)
     assert state == "pending" and cfg[system.LIGHTCRAFT.key] == "pending" and "ui.json" in msg
 
 
@@ -74,7 +78,7 @@ INSTALL = ["airemove.json", "install.log", "venv/python", "models/lama/lama.onnx
 
 def test_uninstall_refuses_a_folder_that_is_no_install(tmp_path, no_system):
     d = folder(tmp_path / "Documents", ["thesis.docx", "Photos/IMG_1.CR3", "venv/x"])
-    with pytest.raises(I.Stop):
+    with pytest.raises(console.Stop):
         I.uninstall(d, False, True)
     assert sorted(p.name for p in d.iterdir()) == ["Photos", "thesis.docx", "venv"]
 
@@ -121,47 +125,47 @@ UV_NETWORK = """error: Failed to fetch: `https://pypi.org/simple/numpy/`
     ("error: failed to write to file: No space left on device (os error 28)", False),
 ])
 def test_pin_missing_told_apart(text, missing):
-    assert I.pin_missing(text) == missing
+    assert pyenv.pin_missing(text) == missing
 
 
 @pytest.fixture
 def runs(monkeypatch):
-    """I.run answering each call with the next (code, output) of `runs.answers`; the commands in `runs.calls`."""
+    """console.run answering each call with the next (code, output) of `runs.answers`; the commands in `runs.calls`."""
     state = types.SimpleNamespace(answers=[], calls=[])
 
     def run(cmd, env=None, check=True, quiet=False, cwd=None):
         state.calls.append(cmd[0])
         code, txt = state.answers.pop(0)
         if check and code:
-            raise I.Stop("failed")
+            raise console.Stop("failed")
         return code, txt
 
-    monkeypatch.setattr(I, "run", run)
+    monkeypatch.setattr(pyenv, "run", run)
     return state
 
 
 def test_pinned_installed(runs):
     runs.answers = [(0, "Installed 5 packages")]
-    I.pinned(["pinned"], ["newest"], {}, "newest instead")
+    pyenv.pinned(["pinned"], ["newest"], {}, "newest instead")
     assert runs.calls == ["pinned"]
 
 
 def test_newest_only_when_a_pin_does_not_exist_here(runs):
     runs.answers = [(1, UV_NO_VERSION), (0, "ok")]
-    I.pinned(["pinned"], ["newest"], {}, "newest instead")
+    pyenv.pinned(["pinned"], ["newest"], {}, "newest instead")
     assert runs.calls == ["pinned", "newest"]
 
 
 def test_a_network_blip_is_tried_again(runs):
     runs.answers = [(2, UV_NETWORK), (0, "ok")]
-    I.pinned(["pinned"], ["newest"], {}, "newest instead")
+    pyenv.pinned(["pinned"], ["newest"], {}, "newest instead")
     assert runs.calls == ["pinned", "pinned"]
 
 
 def test_a_failing_network_stops_the_install_never_the_newest(runs):
     runs.answers = [(2, UV_NETWORK), (2, UV_NETWORK)]
-    with pytest.raises(I.Stop):
-        I.pinned(["pinned"], ["newest"], {}, "newest instead")
+    with pytest.raises(console.Stop):
+        pyenv.pinned(["pinned"], ["newest"], {}, "newest instead")
     assert runs.calls == ["pinned", "pinned"]
 
 
@@ -175,15 +179,15 @@ def models(d):
 
 def test_retired_model_removed_from_the_installs_own_models(tmp_path):
     d = models(tmp_path / "models")
-    I.retire_models(d)
+    choosing.retire_models(d)
     assert sorted(p.name for p in d.iterdir()) == ["lama"]
 
 
 def test_a_models_folder_chosen_in_settings_keeps_everything(tmp_path, monkeypatch):
     said = []
-    monkeypatch.setattr(I.out, "write", said.append)
+    monkeypatch.setattr(console.out, "write", said.append)
     d = models(tmp_path / "ComfyUI models")
-    I.retire_models(d, own=False)
+    choosing.retire_models(d, own=False)
     assert sorted(p.name for p in d.iterdir()) == ["lama", "objectclear"]
     assert len(said) == 1 and str(d / "objectclear") in said[0]
 
@@ -217,8 +221,8 @@ def test_a_second_installer_stops_before_touching_anything(tmp_path, other_proce
     d = tmp_path / "AIRemove"
     lock_of(d, other_process.alive)
     (d / "install-status.json").write_text('{"state": "running"}')
-    with pytest.raises(I.Stop):
-        I.lock_install(d)
+    with pytest.raises(console.Stop):
+        console.lock_install(d)
     assert json.loads((d / system.INSTALL_LOCK).read_text())["pid"] == other_process.alive
     assert (d / "install-status.json").read_text() == '{"state": "running"}'
 
@@ -227,23 +231,23 @@ def test_a_lock_left_by_a_crashed_installer_is_taken_over(tmp_path, other_proces
     import os
     d = tmp_path / "AIRemove"
     lock_of(d, other_process.gone)
-    lock = I.lock_install(d)
+    lock = console.lock_install(d)
     assert json.loads(lock.read_text())["pid"] == os.getpid()
-    I.unlock_install(lock)
+    console.unlock_install(lock)
     assert not lock.exists()
 
 
 def test_unlock_leaves_another_installers_lock(tmp_path, other_process):
     d = tmp_path / "AIRemove"
     lock_of(d, other_process.alive)
-    I.unlock_install(d / system.INSTALL_LOCK)
+    console.unlock_install(d / system.INSTALL_LOCK)
     assert (d / system.INSTALL_LOCK).exists()
 
 
 def test_uninstall_waits_for_a_running_install(tmp_path, no_system, other_process):
     d = folder(tmp_path / "AIRemove", INSTALL)
     lock_of(d, other_process.alive)
-    with pytest.raises(I.Stop):
+    with pytest.raises(console.Stop):
         I.uninstall(d, False, True)
     assert (d / "venv" / "python").exists()
 

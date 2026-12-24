@@ -9,7 +9,7 @@ For each app (LightCraft, Chromaforge: system.Host):
 - its control channel: the port, the variable the app reads it from, whether it answers, and a clash (Chromaforge 26.45
   on LightCraft's port: system.Host.clash);
 - its external editor and shortcut (live from the app when it answers, else its ui.json);
-- "Set up again": the installer's own step 6 for that app (install.configure_lightcraft: the control port's variable,
+- "Set up again": the installer's own step 6 for that app (hookup.configure_lightcraft: the control port's variable,
   the external editor, the shortcut — live when the app lets it, else in its ui.json once it is closed: LightCraft
   from storytold/lightcraft#2638 on refuses another program's externalEditor while it runs).
 The models: the install's models folder (airemove.json "models_dir") and, per model, a folder of the user's own
@@ -31,19 +31,19 @@ _INSTALLER = None
 
 
 def installer():
-    """The installer module of this install (its step 6 functions; it prints nothing on import)."""
+    """The installer's step 6 of this install (installer/hookup.py; it prints nothing on import)."""
     global _INSTALLER
     if _INSTALLER is None:
         d = str(system.ROOT / "installer")
         if d not in sys.path:
             sys.path.insert(0, d)
-        import install
-        _INSTALLER = install
+        import hookup
+        _INSTALLER = hookup
     return _INSTALLER
 
 
 class Said:
-    """The installer's output (install.out) while one of its functions runs here: kept, shown in the window."""
+    """The installer's output (hookup.out) while one of its functions runs here: kept, shown in the window."""
 
     def __init__(self):
         self.lines = []
@@ -226,13 +226,14 @@ def forget_choice(host):
 
 
 def setup(host):
-    """The installer's step 6 for this app (install.configure_lightcraft, without questions): its control port's
+    """The installer's step 6 for this app (hookup.configure_lightcraft, without questions): its control port's
     variable, AI Remove as its external editor, the shortcut. Returns (state, message, the installer's lines): state
     'done' | 'pending' (the app must be closed first: its ui.json then) | 'first_run' | 'failed'."""
     ins = installer()
+    import folder  # next to it
     d = system.ROOT
-    cfg = ins.read_cfg(d)
-    editor = cfg.get("editor") or str(ins.launcher_exe(d))
+    cfg = folder.read_cfg(d)
+    editor = cfg.get("editor") or str(folder.launcher_exe(d))
     if not Path(editor).exists():
         return "failed", _("AI Remove's program is not there ({file}): this copy was not installed by its installer, "
                            "run the installer instead", file=editor), []
@@ -260,7 +261,7 @@ def setup(host):
             os.environ[v] = port
         keep = {h.key for h in ins.default_apps(cfg)} | {host.key}  # the update keeps it set up
         cfg["apps"] = [h.key for h in system.HOSTS if h.key in keep]
-    ins.write_cfg(d, cfg)
+    folder.write_cfg(d, cfg)
     return state, msg, said.lines
 
 

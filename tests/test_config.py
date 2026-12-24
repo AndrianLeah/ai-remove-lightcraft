@@ -1,6 +1,8 @@
 """The JSON files several programs share (airemove.json, work/settings.json, work/timings.json): written whole, and an
 airemove.json that cannot be read never written over."""
 import json
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -37,3 +39,11 @@ def test_window_settings_and_timings():
     A.measured("save", 4.0)
     A.measured("save", 2.0)
     assert A.expected("save") == 3.0
+
+
+def test_every_module_has_a_name_of_its_own():
+    """The app's, the installer's and the MCP server's folders are on one path in Settings and in the server: of two
+    modules with one name, one would be taken for the other."""
+    root = Path(system.__file__).resolve().parent.parent
+    names = [p.stem for d in ("airemove", "installer", "mcp") for p in (root / d).glob("*.py")]
+    assert sorted(names) == sorted(set(names)) and not set(names) & set(sys.stdlib_module_names)

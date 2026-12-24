@@ -8,9 +8,9 @@ failed at their first use with "no kernel image is available for execution on th
   GTX 1060 and none for an RTX 50 card; PTX (compute_XY) serves later cards; an empty list cannot tell.
 - system.rocm_has_code: AMD's build for Windows (its list, as an RX 7800 XT install has it) runs on RX 7000 / 9000
   and Ryzen AI graphics, not on an RX 6600; a card with features in its name; HSA_OVERRIDE_GFX_VERSION trusted.
-- install.nvidia_capability reads nvidia-smi; install.cuda_build: the 12.6 build below 7.5, else 12.8, and by name
+- computer.nvidia_capability reads nvidia-smi; computer.cuda_build: the 12.6 build below 7.5, else 12.8, and by name
   when the driver cannot give the capability (laptop names too, and no Turing card taken for an older one).
-- install.make_venv, with uv and Python stood in for: a new install takes the build's index; an update with the
+- pyenv.make_venv, with uv and Python stood in for: a new install takes the build's index; an update with the
   12.8 build on an older card replaces it (--reinstall-package) from the 12.6 index; one with the right build keeps
   it; a build that still has no code for the card is swapped for the other, once, then the processor; an AMD card
   on Linux PyTorch has no code for: the processor at once, nothing reinstalled.
@@ -25,7 +25,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "installer"))
 sys.path.insert(0, str(ROOT / "airemove"))
 import i18n  # noqa: E402
-import install  # noqa: E402
+import computer  # noqa: E402
+import folder  # noqa: E402
+import pyenv  # noqa: E402
 import system  # noqa: E402
 
 i18n.set_language("en")
@@ -65,35 +67,35 @@ def has_code():
 
 
 def builds():
-    which, output, cap = shutil.which, install.output, install.nvidia_capability
+    which, output, cap = shutil.which, computer.output, computer.nvidia_capability
     try:
         shutil.which = lambda name: "nvidia-smi" if name == "nvidia-smi" else which(name)
-        install.output = lambda cmd, timeout=30: "6.1\n8.6\n" if "--query-gpu=compute_cap" in cmd else ""
-        expect(install.nvidia_capability() == 6.1, "nvidia_capability: the first card's, from nvidia-smi")
-        install.output = lambda cmd, timeout=30: "Field \"compute_cap\" is not a valid field to query.\n"
-        expect(install.nvidia_capability() is None, "nvidia_capability: None from an older driver")
+        computer.output = lambda cmd, timeout=30: "6.1\n8.6\n" if "--query-gpu=compute_cap" in cmd else ""
+        expect(computer.nvidia_capability() == 6.1, "nvidia_capability: the first card's, from nvidia-smi")
+        computer.output = lambda cmd, timeout=30: "Field \"compute_cap\" is not a valid field to query.\n"
+        expect(computer.nvidia_capability() is None, "nvidia_capability: None from an older driver")
         shutil.which = lambda name: None
-        expect(install.nvidia_capability() is None, "nvidia_capability: None without nvidia-smi")
+        expect(computer.nvidia_capability() is None, "nvidia_capability: None without nvidia-smi")
         for c, want in ((6.1, "cu126"), (7.0, "cu126"), (5.2, "cu126"), (7.5, "cu128"), (8.6, "cu128"),
                         (12.0, "cu128")):
-            install.nvidia_capability = lambda c=c: c
-            expect(install.cuda_build(("nvidia", "any", 8)) == want, f"cuda_build: capability {c} -> {want}")
-        install.nvidia_capability = lambda: None
+            computer.nvidia_capability = lambda c=c: c
+            expect(computer.cuda_build(("nvidia", "any", 8)) == want, f"cuda_build: capability {c} -> {want}")
+        computer.nvidia_capability = lambda: None
         old = ["NVIDIA GeForce GTX 1060 6GB", "NVIDIA GeForce GTX 1050 Ti with Max-Q Design", "NVIDIA GeForce GTX 980M",
                "NVIDIA GeForce GTX 750 Ti", "NVIDIA GeForce 940MX", "NVIDIA GeForce MX150", "NVIDIA TITAN Xp",
                "NVIDIA TITAN V", "NVIDIA GeForce GTX TITAN X", "Quadro P2000", "Tesla V100-PCIE-16GB"]
         new = ["NVIDIA GeForce GTX 1660 SUPER", "NVIDIA GeForce GTX 1650", "NVIDIA GeForce RTX 2060",
                "NVIDIA GeForce RTX 3060 Laptop GPU", "NVIDIA GeForce RTX 5070", "NVIDIA TITAN RTX",
                "NVIDIA GeForce MX450", "Quadro RTX 4000", "Tesla T4", "NVIDIA RTX A2000"]
-        bad = [n for n in old if install.cuda_build(("nvidia", n, 6)) != "cu126"]
+        bad = [n for n in old if computer.cuda_build(("nvidia", n, 6)) != "cu126"]
         expect(not bad, f"cuda_build by name: the 12.6 build for {len(old)} cards before Turing"
                         + (f": not {bad}" if bad else ""))
-        bad = [n for n in new if install.cuda_build(("nvidia", n, 8)) != "cu128"]
+        bad = [n for n in new if computer.cuda_build(("nvidia", n, 8)) != "cu128"]
         expect(not bad, f"cuda_build by name: the 12.8 build for {len(new)} Turing and later cards"
                         + (f": not {bad}" if bad else ""))
-        expect(install.cuda_build(None) == "cu128", "cuda_build without a card's name: the 12.8 build")
+        expect(computer.cuda_build(None) == "cu128", "cuda_build without a card's name: the 12.8 build")
     finally:
-        shutil.which, install.output, install.nvidia_capability = which, output, cap
+        shutil.which, computer.output, computer.nvidia_capability = which, output, cap
 
 
 class Venv:
@@ -101,7 +103,7 @@ class Venv:
 
     def __init__(self, d, cuda=None, archs_ok=("12.6",)):
         self.d, self.cuda, self.archs_ok, self.cmds = d, cuda, archs_ok, []
-        py = install.venv_python(d)
+        py = folder.venv_python(d)
         py.parent.mkdir(parents=True, exist_ok=True)
         py.write_text("")
 
@@ -129,63 +131,63 @@ class Venv:
 
 
 def venv():
-    run, uv, launcher, os_ = install.run, install.uv_exe, install.make_launcher_pkg, system.system
+    run, uv, launcher, os_ = pyenv.run, pyenv.uv_exe, pyenv.make_launcher_pkg, system.system
     try:
-        install.uv_exe = lambda: "uv"
-        install.make_launcher_pkg = lambda d: d / "launcher"
+        pyenv.uv_exe = lambda: "uv"
+        pyenv.make_launcher_pkg = lambda d: d / "launcher"
         system.system = lambda: "windows"
         with tempfile.TemporaryDirectory() as t:
             d = Path(t)
             v = Venv(d / "new")
-            install.run = v.run
-            dev = install.make_venv(v.d, "cuda", build="cu126")
+            pyenv.run = v.run
+            dev = pyenv.make_venv(v.d, "cuda", build="cu126")
             tc = v.torch_cmds()
             expect(len(tc) == 1 and "https://download.pytorch.org/whl/cu126" in tc[0]
                    and "--reinstall-package" not in tc[0] and dev == "cuda",
                    "a new install on an older card: PyTorch from the CUDA 12.6 index, the card used")
 
             v = Venv(d / "update", cuda="12.8")
-            install.run = v.run
-            dev = install.make_venv(v.d, "cuda", build="cu126")
+            pyenv.run = v.run
+            dev = pyenv.make_venv(v.d, "cuda", build="cu126")
             tc = v.torch_cmds()
             expect(len(tc) == 1 and "https://download.pytorch.org/whl/cu126" in tc[0]
                    and tc[0].count("--reinstall-package") == 2 and dev == "cuda",
                    "an update with the 12.8 build on an older card: replaced from the 12.6 index (#58)")
 
             v = Venv(d / "kept", cuda="12.6")
-            install.run = v.run
-            dev = install.make_venv(v.d, "cuda", build="cu126")
+            pyenv.run = v.run
+            dev = pyenv.make_venv(v.d, "cuda", build="cu126")
             expect(not v.torch_cmds() and dev == "cuda", "an update with the right build: PyTorch kept")
 
             v = Venv(d / "new-card", cuda="12.6", archs_ok=("12.8",))
-            install.run = v.run
-            dev = install.make_venv(v.d, "cuda", build="cu128")
+            pyenv.run = v.run
+            dev = pyenv.make_venv(v.d, "cuda", build="cu128")
             tc = v.torch_cmds()
             expect(len(tc) == 1 and "https://download.pytorch.org/whl/cu128" in tc[0]
                    and "--reinstall-package" in tc[0] and dev == "cuda",
                    "an RTX 50 card where the 12.6 build was: replaced by the 12.8 one")
 
             v = Venv(d / "misread")
-            install.run = v.run
-            dev = install.make_venv(v.d, "cuda", build="cu128")
+            pyenv.run = v.run
+            dev = pyenv.make_venv(v.d, "cuda", build="cu128")
             tc = v.torch_cmds()
             expect(len(tc) == 2 and "whl/cu128" in tc[0][tc[0].index("--extra-index-url") + 1]
                    and "whl/cu126" in tc[1][tc[1].index("--extra-index-url") + 1] and dev == "cuda",
                    "a card taken for a newer one: its build has no code for it, the other one is installed")
 
             v = Venv(d / "none", archs_ok=())
-            install.run = v.run
-            dev = install.make_venv(v.d, "cuda", build="cu128")
+            pyenv.run = v.run
+            dev = pyenv.make_venv(v.d, "cuda", build="cu128")
             expect(len(v.torch_cmds()) == 2 and dev == "cpu",
                    "no build has code for the card: both tried once, then the processor")
 
             v = Venv(d / "amd", cuda="ROCm", archs_ok=())
-            install.run = v.run
-            dev = install.make_venv(v.d, "rocm")
+            pyenv.run = v.run
+            dev = pyenv.make_venv(v.d, "rocm")
             expect(not v.torch_cmds() and dev == "cpu",
                    "an AMD card on Linux PyTorch has no code for: the processor, nothing reinstalled")
     finally:
-        install.run, install.uv_exe, install.make_launcher_pkg, system.system = run, uv, launcher, os_
+        pyenv.run, pyenv.uv_exe, pyenv.make_launcher_pkg, system.system = run, uv, launcher, os_
 
 
 def main():

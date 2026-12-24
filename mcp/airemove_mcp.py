@@ -45,9 +45,11 @@ def install_dir():
 
 
 def installer():
-    """The installer module, for its detection functions (it prints nothing on import)."""
-    import install
-    return install
+    """The installer's modules that look at the computer and at the apps (they print nothing on import)."""
+    import computer
+    import folder
+    import hookup
+    return computer, folder, hookup
 
 
 def read_json(p):
@@ -176,11 +178,11 @@ def check_folders(dirs):
     return rep
 
 
-def app_state(host, cfg, ins):
+def app_state(host, cfg, hookup):
     """What check_system says about LightCraft or Chromaforge: installed, running, reachable, set up."""
     port = host.port() if host.env("CONTROL_PORT") else int(cfg.get(host.cfg_key("port")) or host.default_port)
     rep = {"name": host.name, "app": host.app(), "cli": " ".join(host.cli() or []) or None,
-           "running": ins.lc_running(host), "control_port": port, "variable": host.var("CONTROL_PORT"),
+           "running": hookup.lc_running(host), "control_port": port, "variable": host.var("CONTROL_PORT"),
            "reachable": host.reachable(port), "settings_dir": str(host.config_dir()),
            "configured": cfg.get(host.key)}
     if host.clash():  # Chromaforge 26.45 on LightCraft's port, from LIGHTCRAFT_CONTROL_PORT: set it up again
@@ -194,14 +196,14 @@ def app_args(a):
 
 
 def check_system(a):
-    ins = installer()
+    computer, folder, hookup = installer()
     d = install_dir()
-    gpus = ins.detect_gpus()
+    gpus = computer.detect_gpus()
     try:
-        flavour, gpu = ins.choose_torch(gpus)
-        rec = ins.recommended_models(flavour, gpu)
+        flavour, gpu = computer.choose_torch(gpus)
+        rec = computer.recommended_models(flavour, gpu)
         supported = True
-    except ins.Stop as e:
+    except computer.Stop as e:
         flavour, gpu, rec, supported = None, None, [], str(e)
     sam_host = system.sam3_host(mf.SAM3_WEIGHTS)  # an app that has SAM 3 already: linked, not downloaded
     lc_sam = sam_host is not None
@@ -210,18 +212,18 @@ def check_system(a):
     rep = {
         "os": system.system(), "supported": supported,
         "gpus": [{"vendor": g[0], "name": g[1], "vram_gb": g[2]} for g in gpus],
-        "pytorch_build": flavour and {"id": flavour, "what": ins.TORCH_FLAVOURS[flavour][0],
-                                      "download_gb": ins.TORCH_FLAVOURS[flavour][1]},
+        "pytorch_build": flavour and {"id": flavour, "what": computer.TORCH_FLAVOURS[flavour][0],
+                                      "download_gb": computer.TORCH_FLAVOURS[flavour][1]},
         "models": {m: {"name": v.name, "gb": 0 if (m == "sam3" and lc_sam) else v.gb, "what": v.what,
                        "licence": v.licence, "needs_hf_token": bool(v.gated) and not (m == "sam3" and lc_sam),
-                       "recommended": m in rec, "installed": mf.has(m, ins.models_root(d, cfg), paths, optional=True)}
+                       "recommended": m in rec, "installed": mf.has(m, folder.models_root(d, cfg), paths, optional=True)}
                    for m, v in mf.MODELS.items()},
         "sam3_from_lightcraft": lc_sam, "sam3_from_app": sam_host and sam_host.name,
-        "install_dir": str(d), "free_gb": round(ins.gb_free(d), 1),
+        "install_dir": str(d), "free_gb": round(computer.gb_free(d), 1),
         "installed": venv_python(d).exists(), "install_config": cfg or None,
         "install_status": read_json(d / "install-status.json"),
         # the apps AI Remove works in; "lightcraft" also as before Chromaforge
-        "apps": {h.key: app_state(h, cfg, ins) for h in system.HOSTS},
+        "apps": {h.key: app_state(h, cfg, hookup) for h in system.HOSTS},
         "apps_chosen": cfg.get("apps"),
     }
     rep["lightcraft"] = rep["apps"]["lightcraft"]
@@ -438,7 +440,7 @@ def project_info(a):
     raw = a.get("raw_path")
     if not raw and a.get("photo_id"):
         host = system.host_named(a.get("app")) or next((h for h in system.HOSTS if h.answers()), system.LIGHTCRAFT)
-        r = installer().lc_request(host.port(), "engine.execute",
+        r = installer()[2].lc_request(host.port(), "engine.execute",
                                    {"command": "photo.inspect", "params": {"id": int(a["photo_id"])}}, host=host)
         if not r or not r.get("ok"):
             return {"ok": False, "error": f"{host.name} did not answer photo.inspect: " + str((r or {}).get("error"))}
