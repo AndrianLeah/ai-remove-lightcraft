@@ -62,6 +62,7 @@ from rawdng import RawDNG  # noqa: E402
 import exifcopy  # noqa: E402
 import imagefile  # noqa: E402
 import engines  # noqa: E402
+import holder  # noqa: E402
 import blend  # noqa: E402
 import tiles  # noqa: E402
 import project  # noqa: E402
@@ -149,12 +150,8 @@ REFLECTION_FEATHER = 0.01  # a selection's reflection fades out over this share 
 DRAW_MODELS = ("fill",)
 DRAW_SOFT = 2.0  # drawn more than this many times smaller than the photo: the window says it may look soft
 SRGB16 = (RawDNG.oetf(np.arange(65536) / 65535) * 255).round().astype(np.uint8)  # 16-bit linear -> 8-bit sRGB
-# the Session attribute each engine lives in: sdxl, rorem, flux, qwen (one loaded at a time)
-ENGINE_ATTRS = {}
-for _m, _s in ENGINES.items():
-    if _s.engine:
-        ENGINE_ATTRS.setdefault(_s.engine, _m)
-del _m, _s
+# the attribute each engine lives in, in the holder and in a Session: sdxl, rorem, flux, qwen... (one loaded at a time)
+ENGINE_ATTRS = holder.EngineHolder(ENGINES).attrs
 # models AI Remove had and no longer runs, and the one that does their job now (--auto, the MCP server)
 RETIRED = {"objectclear": "osor"}
 TILE_SIZES = {m: s.sizes for m, s in ENGINES.items()}
@@ -1381,24 +1378,32 @@ def reflection_variant(label):
     return None
 
 
+def engine_holder():
+    """Where the models are kept once loaded: one for all the photos a process works on."""
+    return holder.EngineHolder(ENGINES, log, measured)
+
+
+def _held(attr):
+    """A Session's attribute that is its holder's: self.flux, self.sam..."""
+    return property(lambda s: getattr(s.holder, attr), lambda s, engine: setattr(s.holder, attr, engine))
+
+
 class Session:
     """Everything for one photo: the export from LightCraft (or Chromaforge: self.lc.host), the removals, the
     engines, writing the result. self.raw is the photo's data, a RAW's or a picture's (open_source); dng_path /
     dng_id: the result, a DNG for a RAW, a picture in the original's format for a picture."""
 
-    def __init__(self, lc, args, path=None):
+    def __init__(self, lc, args, path=None, held=None):
         """lc None: a photo on its own (path), read through lightcraft-cli or as it is; the result is written next to
-        it only."""
+        it only. held: the models loaded (holder.EngineHolder), shared with other photos' Sessions; None: its own."""
         self.lc, self.args = lc, args
         self.standalone, self.file = lc is None, path
         # the app's name in the window: the one the photo is in, or (on its own) the one whose command line reads RAWs
         self.app = lc.name if lc is not None else (system.host_cli()[0] or system.LIGHTCRAFT).name
-        self.raw = self.info = self.sam = None
-        for attr in ENGINE_ATTRS.values():  # self.sdxl, self.flux, ...: the engine loaded, if any
-            setattr(self, attr, None)
+        self.raw = self.info = None
+        self.holder = held if held is not None else engine_holder()
         self.removals, self.next_id = [], 1
         self.seed = int(time.time()) % 100000
-        self._engine_lock = threading.RLock()
         self.stop = threading.Event()  # set by the window's Stop: generations end at their next step (Stopped)
         self._proj_lock = threading.Lock()
         # a project file that cannot be saved: said once per new error, where the user is (the window, the panel)
@@ -1961,38 +1966,19 @@ class Session:
     # -------------------------------------------------------------- engines
     def load_sam(self):
         """SAM 3's model on the GPU, without a photo: the window loads it while the photo is being prepared."""
-        with self._engine_lock:
-            if self.sam is None:
-                t0 = time.time()
-                self.sam = engines.SAM3(log)
-                log(f"SAM 3 loaded in {time.time() - t0:.0f}s")
-            return self.sam
+        return self.holder.load_sam()
 
     def get_sam(self):
-        """SAM 3 with the photo analysed; reloaded if FLUX pushed it off the GPU."""
-        with self._engine_lock:
-            self.load_sam()
-            if getattr(self.sam, "img", None) is None and getattr(self, "base", None) is not None:
-                t0 = time.time()
-                self.sam.set_image(self.base)
-                log(f"SAM 3: photo analysed in {time.time() - t0:.1f}s")
-            return self.sam
+        """SAM 3 with this photo analysed; reloaded if FLUX pushed it off the GPU."""
+        return self.holder.sam_on(getattr(self, "base", None))
 
     def free_engines(self):
         """Every model but SAM 3 off the graphics card (out of memory: Session.run_model); get_engine loads one
         again. SAM 3 stays, as when SDXL's weights move to RAM: selecting goes on."""
-        with self._engine_lock:
-            for attr in ENGINE_ATTRS.values():
-                if getattr(self, attr) is not None:
-                    getattr(self, attr).unload()
-                    setattr(self, attr, None)
-        engines._free_gpu()
+        self.holder.free()
 
     def engine_loaded(self, model):
-        if model == "osor":
-            return self.flux is not None and self.flux.osor_loaded()
-        spec = ENGINES.get(model)  # "fill" runs on FLUX's engine, kept in self.flux
-        return getattr(self, ENGINE_ATTRS[spec.engine] if spec and spec.engine else model, None) is not None
+        return self.holder.loaded(model)
 
     def get_engine(self, model):
         """SDXL, RORem, FLUX or Qwen-Image on the GPU — one at a time (16 GB): switching unloads the
@@ -2000,24 +1986,7 @@ class Session:
         A card with less memory keeps SDXL's and RORem's weights in RAM and moves them per step, or layer by layer
         when another program leaves too little free (engines.SDXL.offload), and DAI's UNet and ControlNet
         (engines.DAI.offload), so SAM 3 stays there and a removal still runs."""
-        with self._engine_lock:
-            cls = ENGINES[model].engine
-            name = ENGINE_ATTRS[cls]  # OSOR: FLUX's
-            for other in ENGINE_ATTRS.values():
-                if other != name and getattr(self, other) is not None:
-                    getattr(self, other).unload()
-                    setattr(self, other, None)
-            if name in ("flux", "qwen") and self.sam is not None:
-                self.sam.unload()
-                self.sam = None
-            t0 = time.time()
-            if getattr(self, name) is None:
-                setattr(self, name, getattr(engines, cls)(log))
-            if model == "osor" and not self.flux.osor_loaded():
-                self.flux.load_osor(log)
-            if time.time() - t0 > 1:
-                measured(f"{model}_load", time.time() - t0)
-            return getattr(self, name)
+        return self.holder.get(model)
 
     # -------------------------------------------------------------- generation
     def run_lama(self, r):
@@ -2683,6 +2652,11 @@ class Session:
         if self.raw is not None:
             self.raw.close()
             self.raw = None
+
+
+for _a in ["sam", *ENGINE_ATTRS.values()]:
+    setattr(Session, _a, _held(_a))
+del _a
 
 
 def check():

@@ -167,7 +167,7 @@ class Panel(JobProgress):
         self.saved = {}  # Session -> what its last save wrote, {Removal: (variant, strength)}: its DNG has those
         self.window_app = None  # AI Remove's window, kept hidden after it went back: it reopens at once
         self.window = None  # it, while it is open (full_window)
-        self.engines = {}  # Session attribute -> engine, kept loaded from one photo's Session to the next
+        self.held = A.engine_holder()  # the models loaded, the same for every photo's Session
         self.busy = False
         self.job, self.task = None, ""  # the generation's progress plan (the window's update_progress)
         self.msg = ("", DIM)  # what the status line says once nothing is running
@@ -1037,13 +1037,12 @@ class Panel(JobProgress):
                 s.run_model(r, model, prompt, progress=prog)
                 self.events.put(("thumbs", None))
             done += secs
-        self.engines = {a: getattr(s, a) for a in A.ENGINE_ATTRS.values() if getattr(s, a, None) is not None}
         self.events.put(("progress", _("Choose a variant, then save it to {app}.", app=self.host.name)))
 
     def read(self, pid, mask_id):
-        """A Session on the photo, the mask as its selection, with the engines an earlier photo's Session loaded."""
+        """A Session on the photo, the mask as its selection, with the models loaded for the photos before it."""
         args = Namespace(id=pid, raw=None, variants=None, auto=None, shadow=False, check=False, app=self.host.key)
-        s = A.Session(self.lc, args)
+        s = A.Session(self.lc, args, held=self.held)
         s.on_project_error = lambda msg: self.events.put(("error", msg))
         s.find()
         chosen = [m for m in s.info["develop"]["masks"] if m["id"] == mask_id]
@@ -1053,8 +1052,6 @@ class Panel(JobProgress):
         if s.lens_optics is not None:  # measured while the model works: the first preview need not wait for it
             s.lens_thread = threading.Thread(target=self.measure_lens, args=(s, s.lens_optics), daemon=True)
             s.lens_thread.start()
-        for attr, eng in self.engines.items():
-            setattr(s, attr, eng)
         # a reopened project: a removal made here from a mask before is that mask's again (its name, in the project)
         names = {m.get("name"): m["id"] for m in s.info["develop"]["masks"] if m.get("name")}
         for r in s.removals:
@@ -1067,9 +1064,8 @@ class Panel(JobProgress):
         return s
 
     def loaded(self, model):
-        """Whether an earlier photo's Session left `model`'s engine loaded (Session.engine_loaded, before a Session)."""
-        spec = A.ENGINES.get(model)
-        return bool(spec and spec.engine and A.ENGINE_ATTRS.get(spec.engine) in self.engines)
+        """Whether `model`'s engine is loaded (Session.engine_loaded, before the photo has a Session)."""
+        return self.held.loaded(model)
 
     # -------------------------------------------------------------- the removal shown, its variants, the photo's list
     def current_key(self):
@@ -1473,7 +1469,6 @@ class Panel(JobProgress):
         if self.prompt_mode:
             self.prompt.set_text(self.prompt_text.get(self.prompt_mode, ""))
         self.count.set(int(app.count.get()))
-        self.engines = {a: getattr(s, a) for a in A.ENGINE_ATTRS.values() if getattr(s, a, None) is not None}
         if app.cur is not None and not app.cur.deleted:
             self.select_removal(app.cur)  # its mask here, or it alone (made in the window)
         else:
