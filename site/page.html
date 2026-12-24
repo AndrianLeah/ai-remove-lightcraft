@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="{{lang}}" class="no-js{{preview}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{t:title}}</title>
+<meta name="description" content="{{t:description}}">
+<meta name="theme-color" content="#f5c518">
+{{robots}}
+<link rel="icon" href="{{img:icon.png}}">
+<link rel="stylesheet" href="{{css}}">
+<script>document.documentElement.classList.replace("no-js", "js")</script>
+<script src="{{js}}" defer onerror="document.documentElement.classList.replace('js', 'no-js')"></script>
+</head>
+<body>
+<a class="skip" href="#top">{{t:skip}}</a>
+
+<header class="hero" id="opening">
+  <div class="nav wrap">
+    <a class="brand" href="./"><img src="{{img:icon.png}}" width="36" height="36" alt=""> AI Remove</a>
+    <nav class="sections" aria-label="{{t:menu}}">
+      <a href="#how">{{t:nav_how}}</a>
+      <a href="#photos">{{t:nav_photos}}</a>
+      <a href="#card">{{t:nav_card}}</a>
+      <a href="#install">{{t:nav_install}}</a>
+    </nav>
+    <nav class="languages" aria-label="{{t:languages}}">
+      <a href="{{up}}./" lang="en" hreflang="en" title="English">EN</a>
+      <a href="{{up}}it/" lang="it" hreflang="it" title="Italiano">IT</a>
+    </nav>
+  </div>
+
+  <div class="opening wrap" id="top" tabindex="-1">
+    <div class="words">
+      <p class="kicker"><span>{{t:kicker_for}}</span> <span class="dot" aria-hidden="true">·</span> <span>{{t:kicker_unofficial}}</span></p>
+      <h1>{{t:h1_a}}<br>{{t:h1_b}}</h1>
+      <p class="lead">{{t:lead}}</p>
+      <p class="buttons">
+        <a class="button ink" href="https://github.com/AndrianLeah/ai-remove-lightcraft/releases/latest"><span>{{t:download}} <span data-system-name>Windows</span></span></a>
+        <a class="button line" href="https://github.com/AndrianLeah/ai-remove-lightcraft">{{t:github}}</a>
+      </p>
+      <p class="small"><span data-for="windows">{{t:also_windows}}</span><span data-for="macos" hidden>{{t:also_macos}}</span><span data-for="linux" hidden>{{t:also_linux}}</span></p>
+      <p class="small unofficial">{{t:unofficial}}</p>
+    </div>
+  </div>
+
+  <div class="theatre">
+    <div class="stage" id="stage" data-pose="rest-l rest-r" data-couple="photo" data-man="photo" role="group" aria-label="{{t:stage}}">
+{{stage}}
+      <p class="plate">{{t:place}}</p>
+      <div class="sign">
+        <p class="board hint"><span class="mouse">{{t:hint_click}}</span><span class="touch">{{t:hint_tap}}</span></p>
+        <button type="button" class="board back" hidden>{{t:back}}</button>
+      </div>
+    </div>
+    <p class="unseen" role="status" id="said" data-couple="{{t:said_couple}}" data-man="{{t:said_man}}" data-back="{{t:said_back}}"></p>
+  </div>
+  {{edge:yellow:7:ivory}}
+</header>
+
+<main>
+<section class="sheet ivory glass-section" aria-labelledby="glass-title">
+  <div class="wrap">
+    <div class="title">
+      <h2 id="glass-title">{{t:glass_title}}</h2>
+      <p class="lead" id="glass-how"><span class="mouse">{{t:glass_mouse}}</span><span class="touch">{{t:glass_touch}}</span></p>
+    </div>
+    <div class="glass-place">
+      <div class="moulding wall" id="wall" data-tiles="{{tiles}}">
+        <img class="whole" src="{{img:wall-1280}}" srcset="{{srcset:wall}}" sizes="(min-width:1440px) 1244px, calc(100vw - 72px)" width="2560" height="1707" loading="lazy" alt="{{t:glass_alt}}">
+      </div>
+      <button type="button" class="glass" id="glass" aria-pressed="false" aria-label="{{t:glass_label}}" hidden>
+        <span class="lens"><span class="file"><img class="was" data-src="{{img:couple-full}}" alt="" style="left:1754px;top:1554px"><img class="was" data-src="{{img:man-full}}" alt="" style="left:2718px;top:1577px"></span></span>
+      </button>
+      <div class="holder" aria-hidden="true"><img data-src="{{img:glass-arm}}" alt="" width="980" height="550"><i class="sleeve"></i></div>
+    </div>
+    <noscript>
+      <div class="side-by-side">
+        <figure><img src="{{img:lens-before}}" width="660" height="660" alt="{{t:before_alt}}"><figcaption class="tag">{{t:before}}</figcaption></figure>
+        <figure><img src="{{img:lens-after}}" width="660" height="660" alt="{{t:after_alt}}"><figcaption class="tag">{{t:after}}</figcaption></figure>
+      </div>
+    </noscript>
+    <p class="mono soft">{{t:glass_note}}</p>
+  </div>
+</section>
+
+<section class="sheet yellow" id="how" aria-labelledby="how-title">
+  {{edge:ivory:11}}
+  <div class="wrap">
+    <div class="columns">
+      <div class="title narrow">
+        <h2 id="how-title">{{t:raw_title}}</h2>
+        <p class="lead">{{t:raw_lead}}</p>
+        <ul class="files">
+          <li><span class="mono">IMG_3646.CR2</span> <span class="small">{{t:file_raw}}</span></li>
+          <li><span class="mono">IMG_3646-AIRemove.dng</span> <span class="small">{{t:file_dng}}</span></li>
+        </ul>
+      </div>
+      <ol class="steps">
+        <li>{{t:use_1}}</li>
+        <li>{{t:use_2}}</li>
+        <li>{{t:use_3}}</li>
+      </ol>
+    </div>
+    <img class="window" src="{{img:window-LANG-1584}}" srcset="{{srcset:window-LANG}}" sizes="(min-width:1440px) 1280px, calc(100vw - 48px)" width="1584" height="953" loading="lazy" alt="{{t:window_alt}}">
+  </div>
+</section>
+
+<section class="sheet ivory" id="photos" aria-labelledby="photos-title">
+  {{edge:yellow:19}}
+  <div class="hangers" aria-hidden="true"><img src="{{img:hangers}}" width="470" height="350" loading="lazy" alt=""></div>
+  <div class="wrap">
+    <div class="title">
+      <h2 id="photos-title">{{t:take_title}}</h2>
+      <p class="lead">{{t:take_lead}}</p>
+    </div>
+    <div class="photos">
+      <figure class="photo-queue" data-stand-in="queue"><div class="moulding"><img src="{{img:queue-800}}" srcset="{{srcset:queue}}" sizes="(min-width:1440px) 704px, (min-width:1080px) 50vw, calc(100vw - 72px)" width="1200" height="800" loading="lazy" alt="{{t:alt_queue}}"><span class="stand-in">{{t:stand_in}}</span></div><figcaption class="tag">{{t:photo_queue}}</figcaption></figure>
+      <figure class="photo-head" data-stand-in="head"><div class="moulding"><img src="{{img:head-800}}" srcset="{{srcset:head}}" sizes="(min-width:1440px) 645px, (min-width:1080px) 46vw, calc(100vw - 72px)" width="1200" height="800" loading="lazy" alt="{{t:alt_head}}"><span class="stand-in">{{t:stand_in}}</span></div><figcaption class="tag">{{t:photo_head}}</figcaption></figure>
+      <figure class="photo-rope" data-stand-in="rope"><div class="moulding"><img src="{{img:rope-800}}" srcset="{{srcset:rope}}" sizes="(min-width:1440px) 405px, (min-width:1080px) 29vw, calc(100vw - 72px)" width="1200" height="800" loading="lazy" alt="{{t:alt_rope}}"><span class="stand-in">{{t:stand_in}}</span></div><figcaption class="tag">{{t:photo_rope}}</figcaption></figure>
+      <figure class="photo-cables" data-stand-in="cables"><div class="moulding"><img src="{{img:cables-800}}" srcset="{{srcset:cables}}" sizes="(min-width:1440px) 440px, (min-width:1080px) 31vw, calc(100vw - 72px)" width="1200" height="736" loading="lazy" alt="{{t:alt_cables}}"><span class="stand-in">{{t:stand_in}}</span></div><figcaption class="tag">{{t:photo_cables}}</figcaption></figure>
+      <figure class="photo-cars" data-stand-in="cars"><div class="moulding"><img src="{{img:cars-800}}" srcset="{{srcset:cars}}" sizes="(min-width:1440px) 375px, (min-width:1080px) 27vw, calc(100vw - 72px)" width="800" height="593" loading="lazy" alt="{{t:alt_cars}}"><span class="stand-in">{{t:stand_in}}</span></div><figcaption class="tag">{{t:photo_cars}}</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section class="sheet ink night" aria-labelledby="home-title">
+  {{edge:ivory:23}}
+  <div class="wrap columns">
+    <div class="night-theatre" aria-hidden="true">
+      <img class="moon" src="{{img:moon}}" width="620" height="360" loading="lazy" alt="">
+      <img class="sitting" src="{{img:raccoon}}" width="560" height="562" loading="lazy" alt="">
+    </div>
+    <div class="facts">
+      <h2 id="home-title">{{t:home_title_a}}<br>{{t:home_title_b}}</h2>
+      <div><h3>{{t:home_1}}</h3><p>{{t:home_1_text}}</p></div>
+      <div><h3>{{t:home_2}}</h3><p>{{t:home_2_text}}</p></div>
+      <div><h3>{{t:home_3}}</h3><p>{{t:home_3_text}}</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="sheet ivory" id="card" aria-labelledby="card-title">
+  {{edge:ink:31}}
+  <div class="wrap">
+    <div class="title">
+      <h2 id="card-title">{{t:card_title}}</h2>
+      <p class="lead">{{t:card_lead}}</p>
+    </div>
+    <div class="cards">
+      <fieldset class="choices">
+        <legend class="unseen">{{t:card_legend}}</legend>
+        <label><input type="radio" name="memory" value="0"><span>{{t:card_none}}</span></label>
+        <label><input type="radio" name="memory" value="8" checked><span>8 GB</span></label>
+        <label><input type="radio" name="memory" value="12"><span>12 GB</span></label>
+        <label><input type="radio" name="memory" value="16"><span>16 GB</span></label>
+      </fieldset>
+      <ul class="models">
+        <li class="from-0" data-model="lama"><h3>LaMa</h3><p>{{t:lama_for}}</p><p class="notes"><span>{{t:lama_note}}</span> <span>{{gb:0.2}}</span></p><p class="result"><span class="fits">{{t:fits}}</span></p></li>
+        <li class="from-8" data-model="rorem"><h3>RORem</h3><p>{{t:rorem_for}}</p><p class="notes"><span class="slow">{{t:rorem_note_slow}}</span><span class="fast">{{t:rorem_note}}</span> <span>{{gb:11.6}}</span></p><p class="result"><span class="fits">{{t:fits}}</span><span class="needs">{{t:needs_8}}</span></p></li>
+        <li class="from-8" data-model="dai"><h3>DAI</h3><p>{{t:dai_for}}</p><p class="notes"><span>{{gb:5.7}}</span></p><p class="result"><span class="fits">{{t:fits}}</span><span class="needs">{{t:needs_8}}</span></p></li>
+        <li class="from-12" data-model="flux"><h3>FLUX Fill</h3><p>{{t:flux_for}}</p><p class="notes"><span>{{gb:16.4}}</span> <span>{{t:non_commercial}}</span></p><p class="result"><span class="fits">{{t:fits}}</span><span class="needs">{{t:needs_12}}</span></p></li>
+        <li class="from-16" data-model="qwen"><h3>Qwen-Image</h3><p>{{t:qwen_for}}</p><p class="notes"><span>{{t:qwen_note}}</span> <span>{{gb:14.4}}</span> <span>{{t:non_commercial}}</span></p><p class="result"><span class="fits">{{t:fits}}</span><span class="needs">{{t:needs_16}}</span></p></li>
+      </ul>
+    </div>
+    <p class="small soft">{{t:card_systems}}</p>
+    <p class="small soft">{{t:card_less}}</p>
+  </div>
+</section>
+
+<section class="sheet yellow install" id="install" aria-labelledby="install-title">
+  {{edge:ivory:43}}
+  <div class="wrap columns">
+    <div class="paw-place">
+      <div class="paw" aria-hidden="true"><img src="{{img:paw}}" width="480" height="690" loading="lazy" alt=""></div>
+      <img class="dust left" src="{{img:dust-l}}" width="120" height="70" loading="lazy" alt=""><img class="dust right" src="{{img:dust-r}}" width="120" height="70" loading="lazy" alt="">
+      <a class="big" id="big" href="https://github.com/AndrianLeah/ai-remove-lightcraft/releases/latest"><span>{{t:download}} <span data-system-name>Windows</span></span></a>
+      <p class="small"><span data-for="windows">{{t:also_windows}}</span><span data-for="macos" hidden>{{t:also_macos}}</span><span data-for="linux" hidden>{{t:also_linux}}</span></p>
+    </div>
+    <div class="let-in">
+      <div class="title narrow">
+        <h2 id="install-title">{{t:install_title}}</h2>
+        <p class="lead">{{t:install_lead}}</p>
+      </div>
+      <div class="choices tabs" id="systems" aria-label="{{t:systems}}">
+        <a href="#windows" id="tab-windows" data-system="windows">Windows</a>
+        <a href="#macos" id="tab-macos" data-system="macos">macOS</a>
+        <a href="#linux" id="tab-linux" data-system="linux">Linux</a>
+      </div>
+      <div class="system" id="windows">
+        <h3 class="no-js-only">Windows</h3>
+        <ol class="steps"><li>{{t:win_1}}</li><li>{{t:win_2}}</li><li>{{t:install_3}}</li><li>{{t:install_4}}</li></ol>
+      </div>
+      <div class="system" id="macos">
+        <h3 class="no-js-only">macOS</h3>
+        <ol class="steps"><li>{{t:mac_1}}</li><li>{{t:mac_2}}</li><li>{{t:install_3}}</li><li>{{t:install_4}}</li></ol>
+      </div>
+      <div class="system" id="linux">
+        <h3 class="no-js-only">Linux</h3>
+        <ol class="steps"><li>{{t:linux_1}}</li><li>{{t:linux_2}} <code>sh "Install on Linux.sh"</code></li><li>{{t:install_3}}</li><li>{{t:install_4}}</li></ol>
+      </div>
+      <p class="small">{{t:install_token}}</p>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="sheet ink foot">
+  {{edge:yellow:59}}
+  <div class="wrap columns">
+    <div>
+      <p class="name">AI Remove</p>
+      <p>{{t:foot_text}}</p>
+      <ul class="links">
+        <li><a href="https://github.com/AndrianLeah/ai-remove-lightcraft">GitHub</a></li>
+        <li><a href="https://github.com/AndrianLeah/ai-remove-lightcraft/blob/main/THIRD-PARTY-NOTICES.md">{{t:licences}}</a></li>
+        <li><a href="https://github.com/storytold/lightcraft">{{t:foot_get}} LightCraft</a></li>
+        <li><a href="https://github.com/emmertex/chromaforge">{{t:foot_get}} Chromaforge</a></li>
+        <li><a href="https://github.com/AndrianLeah/ai-remove-lightcraft/issues">{{t:foot_problem}}</a></li>
+      </ul>
+    </div>
+    <div class="licences" id="licences">
+      <h2>{{t:licences}}</h2>
+      <dl>
+        <div><dt>AI Remove</dt><dd>MIT</dd></div>
+        <div data-licence="lama"><dt>LaMa</dt><dd>Apache-2.0</dd></div>
+        <div data-licence="rorem"><dt>RORem</dt><dd>Apache-2.0, CreativeML Open RAIL++-M</dd></div>
+        <div data-licence="dai"><dt>DAI</dt><dd>Apache-2.0, CreativeML Open RAIL++-M</dd></div>
+        <div data-licence="sam3"><dt>SAM 3</dt><dd>SAM License (Meta)</dd></div>
+        <div data-licence="flux"><dt>FLUX Fill, OSOR</dt><dd>FLUX.1 [dev] Non-Commercial</dd></div>
+        <div data-licence="qwen"><dt>Qwen-Image</dt><dd>Qwen Research License</dd></div>
+      </dl>
+      <p>{{t:licences_paid}} {{t:licences_personal}} {{t:licences_more}}</p>
+    </div>
+  </div>
+</footer>
+</body>
+</html>
