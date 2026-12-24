@@ -9,6 +9,7 @@ pytest.importorskip("tkinter")
 import airemove as A  # noqa: E402
 import panel  # noqa: E402
 import rig  # noqa: E402
+import ui  # noqa: E402
 
 DEVELOP = {"crop": {"rect": [0.1, 0.1, 0.8, 0.8]}, "optics": {"lens_profile": True}, "geometry": {}, "masks": []}
 
@@ -161,7 +162,7 @@ def test_the_window_waits_for_the_project_being_saved(monkeypatch, exits, tmp_pa
     monkeypatch.setattr(A.project, "save", slow)
     s.save_project = lambda: A.Session.save_project(s)
     w = rig.make_window(s, monkeypatch)
-    w.autosave()
+    ui.App.autosave(w)
     w.quit()
     w.root.turn(0.1)
     assert exits == []
@@ -184,8 +185,7 @@ def failing_save(monkeypatch, **more):
         raise A.Fail("disk full")
 
     s.write_all = full
-    w = rig.make_window(s, monkeypatch, base_ready=threading.Event(), sam_worker=lambda: None, **more)
-    w.next_status = w.making = None
+    w = rig.make_window(s, monkeypatch, **more)
     w.jobs.put(("save",))
     w.jobs.put(("exit",))
     w.writing = True

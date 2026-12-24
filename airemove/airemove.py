@@ -1471,6 +1471,7 @@ class Session:
         self.dng_path, self.dng_id, self.restored = None, None, None
         self.project_rev = None  # the project's version this Session read or wrote last (project.save)
         self.safe, self.written = {}, {}  # picks(): when the photo was read or last saved; in the result written here
+        self.kept = ()  # state(): in the project
         # the panel draws over the app's view, which has the photo's lens corrections: the photo is exported with them
         # too (work/lens.png, for the optics in lens_optics) and the warp measured from it (LensWarp, kept in lens)
         self.want_lens, self.lens_optics, self.lens = False, None, None
@@ -1516,6 +1517,7 @@ class Session:
         log(f"orientation {self.t} (corr {score:.2f}) | gain {self.gain:.2f}")
         self.restore()
         self.remember_saved()
+        self.remember_project()
 
     # -------------------------------------------------------------- project file (all patches, next to the raw)
     def restore(self):
@@ -1533,7 +1535,8 @@ class Session:
                 sel = np.asarray(Image.fromarray(sel.astype(np.uint8) * 255).resize((bw, bh), Image.NEAREST)) > 127
             r = Removal(e["id"], sel)
             r.box, r.reg_mask = tuple(e["box"]), area
-            r.counts, r.user_picked = dict(e.get("counts") or {}), bool(e.get("user_picked"))
+            r.counts = {m: n for m, n in (e.get("counts") or {}).items() if n}  # 1.9 kept a 0 for one stopped
+            r.user_picked = bool(e.get("user_picked"))
             r.hints = [str(h) for h in e.get("hints") or []]
             r.gain = e.get("gain") or self.gain
             r.light, r.reflection = light, light is not None
@@ -1582,9 +1585,26 @@ class Session:
         self.safe = self.picks()
 
     def unsaved(self):
-        """Whether the photo shows something its last save (or its project, reopened) does not have."""
+        """Whether the photo shows something its last save (or its project, reopened) does not have — or no longer
+        shows a removal the saved result still has."""
         now = self.picks()
-        return bool(now) and now != self.safe
+        return now != self.safe and (bool(now) or self.dng_path is not None and self.dng_path.exists())
+
+    def can_save(self):
+        """Whether a save has something to write: a chosen variant, or a result to bring back to the photo as it was."""
+        return bool(self.picks()) or self.unsaved()
+
+    def state(self):
+        """All that the project holds of the removals, to tell whether they changed."""
+        return tuple((r.id, tuple(c[0] for c in r.candidates), r.chosen, getattr(r, "strength", None))
+                     for r in self.removals if not r.deleted)
+
+    def remember_project(self):
+        """The project has everything made here: the photo can be let go and read again (Panel.let_go)."""
+        self.kept = self.state()
+
+    def in_project(self):
+        return self.kept == self.state()
 
     def result_named(self, path):
         """The project's result, by its name, next to the photo, as write_all names it (<stem>-AIRemove[-N] and the
@@ -1768,8 +1788,9 @@ class Session:
     def save_project(self):
         with self._proj_lock:
             try:
+                state = self.state()
                 other = project.save(self)
-                self.project_error = None
+                self.project_error, self.kept = None, state
                 if other is not None:  # the photo is open in another window or panel too, which saved meanwhile
                     log(f"project changed by another AI Remove: that version kept as {other.name}")
                     if self.on_project_error is not None:
@@ -2052,6 +2073,8 @@ class Session:
         r.png.pop(label + "#hole", None)
         if r.chosen is not None and r.chosen >= idx:
             r.chosen = max(0, r.chosen - 1) if r.candidates else None
+        with self._area_lock:  # LaMa's and Full detail's labels come back with another picture: applied again
+            self._work_key = None
         log(f"#{r.id}: deleted variant {label}" + (f", chosen {r.chosen_label()}" if r.chosen is not None else ""))
         return label
 
@@ -2110,22 +2133,27 @@ class Session:
             self.check_stop()
             if progress:
                 progress(i, total)
+
+        def not_made():  # its number is free again; a removal without any still waits for its first (App.waiting)
+            if k:
+                r.counts[model] = k
+            else:
+                r.counts.pop(model, None)
+            r.holes.pop(f"{MODELS[model]} {k + 1}", None)
         try:
             self.check_stop()
             return self._run_model(r, model, prompt, step)
         except Stopped:
-            r.counts[model] = k
-            r.holes.pop(f"{MODELS[model]} {k + 1}", None)
+            not_made()
             engines._free_gpu()
             log(f"#{r.id}: stopped, {MODELS[model]} {k + 1} dropped")
             raise
         except Exception as e:
+            not_made()
             if not engines._out_of_memory(e):
                 raise
             oom = (str(e).splitlines() or [type(e).__name__])[0][:160]
         # out of the except: its traceback no longer holds the step's tensors on the card
-        r.counts[model] = k
-        r.holes.pop(f"{MODELS[model]} {k + 1}", None)
         self.free_engines()
         log(f"#{r.id}: out of video memory in {MODELS[model]} {k + 1} ({oom}): the models are off the card")
         raise Fail(_("The graphics card ran out of memory for {model}. AI Remove has freed it: try again, or first "
@@ -2680,7 +2708,7 @@ class Session:
         rewritten and reloaded in LightCraft (its own edits kept). A photo opened on its own: only written next to it.
         The project file is saved with it. Returns (path, photo id, updated?)."""
         rs = [r for r in self.removals if not r.deleted and r.chosen is not None]
-        if not rs:
+        if not rs and not self.unsaved():
             raise Fail(_("No removal to save."))
         for r in rs:  # the areas of a reopened project, rendered now: not part of the save's time
             self.ensure_area(r)

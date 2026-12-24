@@ -1,6 +1,7 @@
 """The panel, the window and a photo's Session with their real code and nothing around it: no Tk window, no app, no
 model. A photo is a small picture made here; the models are stand-ins that record what is asked of them."""
 import queue
+import threading
 import time
 import types
 from argparse import Namespace
@@ -72,6 +73,11 @@ class Photo(A.Session):
         self.removals.append(r)
         return r
 
+    def plan_removal(self, mask_e, hints=None):
+        r = self.new_removal(mask_e, hints)
+        r.base_rect = (0, H, 0, W)
+        return r
+
     def area_ready(self, r):
         return True
 
@@ -102,6 +108,9 @@ class Photo(A.Session):
     def save_project(self):
         pass
 
+    def close(self):
+        pass
+
 
 def args(pid=1):
     return Namespace(id=pid, raw=None, variants=None, auto=None, shadow=False, check=False, app=None)
@@ -125,7 +134,8 @@ def make_panel(monkeypatch):
     p.leftover_looked = True
     p.layout_before, p.overlay_files, p.overlay_shown, p.window_app, p.window = None, [], None, None, None
     p.busy = p.saving = p.closing = False
-    p.job = None
+    p.job = p.cur = p.down = None
+    p.stop_asked = threading.Event()
     return p
 
 
@@ -169,7 +179,7 @@ class Root:
 
 
 class Label:
-    """A widget that is only told things."""
+    """A widget that is only told things: `told` holds its last options."""
 
     def __init__(self):
         self.told = {}
@@ -177,15 +187,27 @@ class Label:
     def configure(self, **k):
         self.told.update(k)
 
+    def __getattr__(self, name):  # pack, pack_forget, focus_set…: nothing to see
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return lambda *a, **k: None
+
 
 def make_window(s, monkeypatch, **more):
     """An App without its window, on the Session s; `errors` holds the messages it showed."""
     import ui
     w = ui.App.__new__(ui.App)
     w.s, w.root, w.status, w.events, w.jobs = s, Root(), Label(), queue.Queue(), queue.Queue()
-    w.busy = w.extracting = w.writing = w.describing = w.closed = False
+    w.sam_off = w.busy = w.extracting = w.writing = w.describing = w.closed = False
     w.shadow_wait, w.on_close, w.errors = 0, None, []
-    w.update_buttons = lambda: None
+    w.clicks, w.base_ready = queue.Queue(), threading.Event()
+    w.ops, w.history, w.pending, w.op_seq, w.sel_mask = [], [], {}, 0, None
+    w.pending_gen, w.making, w.next_status, w.job, w.cur = set(), None, None, None, None
+    w.prompt_mode, w.prompt_text, w.prompt = None, {}, Label()
+    w.shadow_found, w.shadow_next, w.sam_ready, w.tool = [], None, True, "sam"
+    for name in ("update_buttons", "update_row", "render_main", "sam_worker", "preload_sdxl", "autosave"):
+        if name not in more:
+            setattr(w, name, lambda *a: None)
     w.set_idle_status = lambda text: w.status.configure(text=text)
     monkeypatch.setattr(ui.messagebox, "showerror", lambda title, msg, **k: w.errors.append(msg))
     for k, v in more.items():

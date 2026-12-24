@@ -37,6 +37,7 @@ Tests: AIREMOVE_PANEL_TEST runs steps separated by ";": wait:ms · mode:remove|f
 mask:<name> · prompt:<text> · variants:n · generate · waitvars:n · pick:i · step:±1 · list:<id> · original:0|1 ·
 info · stop · split · save · waitidle · waitshown · drag:dx,dy · dock · menu[:close] · discard · full ·
 window[:closed] · wshot:n · wtab:<tab> · wback · wmenu · shot:n · pshot:n · quit."""
+import collections
 import json
 import os
 import queue
@@ -48,6 +49,7 @@ import threading
 import time
 import tkinter as tk
 import traceback
+import zlib
 from argparse import Namespace
 from pathlib import Path
 from tkinter import messagebox, ttk
@@ -151,6 +153,19 @@ LEAVE_WAIT = 5.0  # closing: seconds given to the app to take its Layout Image s
 NO_LAYOUT = {"path": "", "show": False, "opacity": 1, "matte": 0}
 
 
+KEPT_PHOTOS = 4  # photos read and kept in memory (let_go)
+
+
+def selection_key(mask):
+    """A mask of the app as a selection: its id, and what it selects where the app tells (SAM 3's masks). The app
+    keeps the id of a mask a part is added to, and may give a deleted one's to the next."""
+    if mask is None:
+        return None
+    parts = [(c.get("op", "add"), bool(c.get("invert")), zlib.crc32(c["shape"]["seg"].get("data", "").encode()))
+             for c in mask.get("components") or [] if isinstance((c.get("shape") or {}).get("seg"), dict)]
+    return mask["id"], bool(mask.get("invert")), tuple(parts)
+
+
 def own_layout(image):
     """Whether the app's Layout Image is a picture a panel drew (overlay_png's names), not one the user chose."""
     return re.fullmatch(r"on-photo-\d+\.png", re.split(r"[\\/]", (image or {}).get("path") or "")[-1]) is not None
@@ -178,6 +193,8 @@ class Panel(JobProgress):
         self.window = None  # it, while it is open (full_window)
         self.held = A.engine_holder()  # the models loaded, the same for every photo's Session
         self.busy = False
+        self.stop_asked = threading.Event()  # Stop pressed, also while the photo is read and has no Session yet
+        self.down = None  # what was said when the app stopped answering
         self.saving = False  # a Save asked for and not finished: closing waits for it
         self.job, self.task = None, ""  # the generation's progress plan (the window's update_progress)
         self.msg = ("", DIM)  # what the status line says once nothing is running
@@ -448,7 +465,7 @@ class Panel(JobProgress):
         splits = self.mode == "remove" and self.chosen_mask() is not None and r is None
         shown = (True, self.mode != "reflect", self.mode == "reflect", True, self.prompt_mode is not None,
                  self.model_key() not in ("lama", "dai"), True, splits, working, r is not None,
-                 bool(self.chosen_removals(s)), bool(s and any(not x.deleted for x in s.removals)), True)
+                 bool(s and s.can_save()), bool(s and any(not x.deleted for x in s.removals)), True)
         if shown == self._shown:
             return
         self._shown = shown
@@ -564,8 +581,14 @@ class Panel(JobProgress):
         return max(1, min(8, int(self.count.get())))
 
     def mask_options(self):
-        masks = self.photo[2] if self.photo else []
-        return [(f"{m.get('name') or _('Mask {id}', id=m['id'])}  ·  {kind_of(m)}", m["id"]) for m in masks]
+        """[(label, id)] of the photo's masks; two with one name and kind (several "Remove") are numbered: the menu
+        goes by its labels."""
+        out, seen = [], collections.Counter()
+        for m in self.photo[2] if self.photo else []:
+            label = f"{m.get('name') or _('Mask {id}', id=m['id'])}  ·  {kind_of(m)}"
+            seen[label] += 1
+            out.append((label if seen[label] == 1 else f"{label}  ({seen[label]})", m["id"]))
+        return out
 
     def refresh_masks(self):
         opts = self.mask_options()
@@ -615,8 +638,7 @@ class Panel(JobProgress):
         # off, the accent and green buttons are grey, as the window's (FlatButton): never dimmed text on a colour
         self.gen_btn.configure(text=ui.glyphs(text), state="normal" if on else "disabled", bg=ACCENT if on else BTN)
         s = self.session_for(self.photo[0])[1] if self.photo else None
-        live = self.chosen_removals(s)
-        on = bool(live and ready)
+        on = bool(ready and s is not None and s.can_save())
         self.save_btn.configure(state="normal" if on else "disabled", bg=GREEN if on else BTN,
                                 text=_("Update in {app}", app=self.host.name) if s and s.dng_path else
                                 _("Save to {app}", app=self.host.name))
@@ -631,7 +653,7 @@ class Panel(JobProgress):
         # why the variants are not on the photo in the app now: the photo itself, or how the app shows it
         not_drawn = self.overlay_problem or (None if self.photo is None or self.photo[4] else _(
             "It shows when {app} fits the whole photo in the view (not zoomed in, not cropping).", app=self.host.name))
-        if live and self.on_photo.get() and not_drawn:
+        if self.chosen_removals(s) and self.on_photo.get() and not_drawn:
             self.on_photo_note.configure(text=not_drawn)
             if not self.on_photo_note.winfo_manager():
                 self.on_photo_note.pack(fill="x", pady=(int(4 * self.k), 0))
@@ -670,9 +692,17 @@ class Panel(JobProgress):
         scrolls); hidden while the app is minimized or the full window is open."""
         t = self.tether
         if t.hwnd and not t.alive():
-            t.find()
-            if t.hwnd:
-                t.own(self.root_hwnd())
+            t.hwnd, self._look = 0, 0
+        if not t.hwnd:  # closed, or not open yet: looked for every two seconds, and docked to again
+            self._look = getattr(self, "_look", 0) - 1
+            if self._look < 0:
+                self._look = 8
+                if t.find():
+                    if not self.root.overrideredirect():  # opened before the app, as a window of its own
+                        self.root.withdraw()
+                        self.root.overrideredirect(True)
+                        self.root.update_idletasks()
+                    t.own(self.root_hwnd())
         if t.hwnd and self._drag is None:
             if t.minimized() or self.window is not None:
                 self.root.withdraw()
@@ -709,7 +739,8 @@ class Panel(JobProgress):
                                                  [m for m in info["develop"]["masks"] if m.get("visible", True)],
                                                  st.get("activeMask"),  # the mask being edited in the app
                                                  self.whole_view())
-                key = None if now is None else (pid, tuple((m["id"], m.get("name")) for m in now[2]), now[3], now[4])
+                key = None if now is None else (pid, tuple((selection_key(m), m.get("name")) for m in now[2]), now[3],
+                                                now[4])
                 if key != last:
                     last = key
                     self.events.put(("photo", now))
@@ -779,6 +810,10 @@ class Panel(JobProgress):
             except queue.Empty:
                 break
             if kind == "photo":
+                if self.down is not None:  # it answers again
+                    self.down = None
+                    if self.job is None:
+                        self.status.configure(text=self.msg[0], fg=self.msg[1])
                 if (data and data[0]) != (self.photo and self.photo[0]):
                     self.list_pick = None  # another photo: its own removals
                 self.photo = data
@@ -791,7 +826,7 @@ class Panel(JobProgress):
                         self.mask_var.set(label)
                 self.sync_cur()  # another photo or mask: its own variants, on the photo too
             elif kind == "down":
-                self.photo = None
+                self.photo, self.down = None, data
                 self.photo_lbl.configure(text=data[:40])
                 self.status.configure(text=data, fg=WARN)
             elif kind in ("progress", "error"):
@@ -863,8 +898,9 @@ class Panel(JobProgress):
         self.events.put(("job_start", (label, 2.0 + (A.expected("panel_read") if s is None else
                                                       A.expected("panel_mask")))))
         self.events.put(("job_part", (label, 0.0, 2.0)))
+        self.stop_asked.clear()
         if s is None:
-            s = self.sessions[base] = self.read(pid, mask["id"])
+            s = self.open_photo(base, pid, mask["id"])
             sel = s.init_mask
         else:
             sel = A.mask_selection(self.lc, pid, mask, s.work, s.base.size)
@@ -904,6 +940,7 @@ class Panel(JobProgress):
                 kept.append(job)
         for job in kept:
             self.jobs.put(job)
+        self.stop_asked.set()
         for s in self.sessions.values():
             s.stop.set()
         if self.job:
@@ -912,7 +949,7 @@ class Panel(JobProgress):
 
     def save(self):
         s = self.session_for(self.photo[0])[1] if self.photo else None
-        if self.busy or not self.chosen_removals(s):
+        if self.busy or s is None or not s.can_save():
             return
         self.busy = self.saving = True
         self.overlays.put(None)  # the DNG shows the result itself
@@ -971,13 +1008,14 @@ class Panel(JobProgress):
         target: a removal chosen in the photo's list), with the window's progress plan: each part's expected seconds
         on this PC, the model's steps as they go (ui.App.run_job)."""
         base, s = self.session_for(pid)
-        key = (base, mask["id"] if mask else None, mode)
+        key = (base, selection_key(mask), mode)
         reflect, draw = mode == "reflect", mode == "fill"
         r = target if target is not None else self.gens.get(key)  # more variants for a selection that has some
         if r is not None and r.deleted:
             r = None
+        self.stop_asked.clear()  # a Stop pressed before this job was for the one before
         if s is not None:
-            s.stop.clear()  # a Stop pressed before this job was for the one before
+            s.stop.clear()
 
         def variant_secs():  # a long removal's variants are filled in squares: known once its area is
             if r is not None:
@@ -1007,8 +1045,7 @@ class Panel(JobProgress):
             self.events.put(("job_part", (label, done, secs)))
             if kind == "read":
                 t0 = time.time()
-                s = self.sessions[base] = self.read(pid, mask["id"] if mask else None)
-                s.stop.clear()
+                s = self.open_photo(base, pid, mask["id"] if mask else None)
                 sel = s.init_mask
                 A.measured("panel_read", time.time() - t0)
                 r = self.gens.get(key)  # the photo's project had one for this mask: more variants for it
@@ -1051,6 +1088,29 @@ class Panel(JobProgress):
             done += secs
         self.events.put(("progress", _("Choose a variant, then save it to {app}.", app=self.host.name)))
 
+    def open_photo(self, base, pid, mask_id):
+        """The photo's Session, read now; Stopped when Stop was pressed meanwhile (the reading stays: it is quick to
+        go on from)."""
+        s = self.sessions[base] = self.read(pid, mask_id)
+        self.let_go(base)
+        if self.stop_asked.is_set():
+            raise A.Stopped()
+        return s
+
+    def let_go(self, base):
+        """Of the photos read before this one only the last KEPT_PHOTOS stay in memory (hundreds of MB each); one with
+        anything its project does not have stays too. A photo let go is read again when it comes back."""
+        shown = [self.window_app and self.window_app.s, self.cur and self.cur[1]]
+        others = [k for k, s in self.sessions.items() if k != base and s not in shown]
+        for k in others[:max(0, len(others) - KEPT_PHOTOS + 1)]:
+            s = self.sessions[k]
+            if s.in_project() and not s.unsaved():
+                del self.sessions[k]
+                for key in [key for key in self.gens if key[0] == k]:
+                    del self.gens[key]
+                s.close()
+                A.log(f"panel: photo {k} let go (its removals are in its project)")
+
     def read(self, pid, mask_id):
         """A Session on the photo, the mask as its selection, with the models loaded for the photos before it."""
         args = Namespace(id=pid, raw=None, variants=None, auto=None, shadow=False, check=False, app=self.host.key)
@@ -1065,7 +1125,7 @@ class Panel(JobProgress):
             s.lens_thread = threading.Thread(target=self.measure_lens, args=(s, s.lens_optics), daemon=True)
             s.lens_thread.start()
         # a reopened project: a removal made here from a mask before is that mask's again (its name, in the project)
-        names = {m.get("name"): m["id"] for m in s.info["develop"]["masks"] if m.get("name")}
+        names = {m.get("name"): selection_key(m) for m in s.info["develop"]["masks"] if m.get("name")}
         for r in s.removals:
             if r.deleted:
                 continue
@@ -1082,7 +1142,8 @@ class Panel(JobProgress):
     # -------------------------------------------------------------- the removal shown, its variants, the photo's list
     def current_key(self):
         """The selection now: the app's active photo (its original, for a result saved here), the mask, the tab."""
-        return (self.session_for(self.photo[0])[0], self.chosen_mask(), self.mode) if self.photo else None
+        return ((self.session_for(self.photo[0])[0], selection_key(self.chosen_mask_dict()), self.mode)
+                if self.photo else None)
 
     def sync_cur(self):
         """The removal shown: the selection's now (photo, mask, tab) — or one chosen in the photo's list — with its
@@ -1208,7 +1269,7 @@ class Panel(JobProgress):
         if key is not None:
             if key[2] != self.mode:
                 self.set_mode(key[2])
-            label = next((lb for lb, mid in self.mask_options() if mid == key[1]), None)
+            label = next((lb for lb, mid in self.mask_options() if key[1] and mid == key[1][0]), None)
             if label and label != self.mask_var.get():
                 self.mask_var.set(label)
         else:
@@ -1443,7 +1504,8 @@ class Panel(JobProgress):
             self.events.put(("job_part", (label, 0.0, A.expected(key))))
             t0 = time.time()
             if s is None:
-                s = self.sessions[base] = self.read(pid, mask["id"] if mask else None)
+                self.stop_asked.clear()
+                s = self.open_photo(base, pid, mask["id"] if mask else None)
                 sel = s.init_mask
             else:
                 sel = A.mask_selection(self.lc, pid, mask, s.work, s.base.size)

@@ -191,7 +191,6 @@
   "needs a free Hugging Face token (its licence accepted)": "serve un token gratuito di Hugging Face (con la sua licenza accettata)",
   "neither (their settings are left alone)": "nessuno (le loro impostazioni restano come sono)",
   "New removal": "Nuova rimozione",
-  "New removal {i} of {n}": "Nuova rimozione {i} di {n}",
   "next to the program": "accanto al programma",
   "No active photo in {app}": "Nessuna foto attiva in {app}",
   "No active photo in {app}: select a photo and press {shortcut} again.": "Nessuna foto attiva in {app}: seleziona una foto e premi di nuovo {shortcut}.",

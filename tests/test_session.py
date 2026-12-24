@@ -100,7 +100,7 @@ def test_a_save_that_fails_leaves_nothing_behind(tmp_path):
 
 def test_a_projects_other_version_kept_aside_is_said(tmp_path, monkeypatch):
     told = []
-    s = types.SimpleNamespace(_proj_lock=threading.Lock(), project_error=None, on_project_error=told.append,
+    s = types.SimpleNamespace(_proj_lock=threading.Lock(), state=tuple, project_error=None, on_project_error=told.append,
                               src_path=tmp_path / "IMG_1.jpg")
     monkeypatch.setattr(A.project, "save", lambda session: tmp_path / "IMG_1.jpg.airemove.bak")
     A.Session.save_project(s)
@@ -109,7 +109,7 @@ def test_a_projects_other_version_kept_aside_is_said(tmp_path, monkeypatch):
 
 def test_failed_project_save_told_once(tmp_path, monkeypatch):
     told = []
-    s = types.SimpleNamespace(_proj_lock=threading.Lock(), project_error=None, on_project_error=told.append,
+    s = types.SimpleNamespace(_proj_lock=threading.Lock(), state=tuple, project_error=None, on_project_error=told.append,
                               src_path=tmp_path / "IMG_1.jpg")
 
     def full(session):
