@@ -1,14 +1,16 @@
-"""The widgets of AI Remove's windows: the zoomable photo view, scrolling panels, steppers, buttons drawn as labels
-(macOS), text fields with a hint, the model menu. Moved out of ui.py, which still offers every name here
+"""The widgets of AI Remove's windows: the zoomable photo view, scrolling panels, buttons and labels with an icon,
+steppers, text fields with a hint, the model menu. Moved out of ui.py, which still offers every name here
 (from uiwidgets import *)."""
 import tkinter as tk
-from tkinter import ttk
+from tkinter import font as tkfont, ttk
 
 import numpy as np
 from PIL import Image, ImageTk
 from scipy import ndimage as ndi
 
 from i18n import _, _n, N_
+import uiicons
+from uiicons import icon
 from uitheme import *  # noqa: F401,F403
 from uimodels import *  # noqa: F401,F403
 
@@ -183,13 +185,13 @@ class Stepper(tk.Frame):
     """−  N  +  (with the Spinbox methods the window uses: get / delete / insert)."""
 
     def __init__(self, master, value, lo, hi, app, on_change=None):
-        super().__init__(master, bg=CARD)
+        super().__init__(master, bg=master.cget("bg"))
         self.lo, self.hi, self.on_change = lo, hi, None
-        self.minus = app.button(self, "−", lambda: self.set(self.v - 1), small=True)
+        self.minus = app.button(self, "", lambda: self.set(self.v - 1), small=True, icon="minus")
         self.minus.pack(side="left")
-        self.lbl = tk.Label(self, text="", font=app.f_bold, fg=FG, bg=CARD, width=3)
+        self.lbl = tk.Label(self, text="", font=app.f_bold, fg=FG, bg=self.cget("bg"), width=4)
         self.lbl.pack(side="left")
-        self.plus = app.button(self, "+", lambda: self.set(self.v + 1), small=True)
+        self.plus = app.button(self, "", lambda: self.set(self.v + 1), small=True, icon="plus")
         self.plus.pack(side="left")
         self.set(value)
         self.on_change = on_change
@@ -210,38 +212,124 @@ class Stepper(tk.Frame):
         self.set(v)
 
 
-class LabelButton(tk.Label):
-    """macOS: a button drawn as a Label. Tk's Aqua button is the system's own, light grey whatever bg says, so the
-    window's light text (FG) on it, and a disabled one's (OFF) above all, could not be read; a Label takes the
-    colours it is given. It runs its command on a click released over it, as a button does, and only when it is
-    not disabled."""
+class FlatButton(tk.Canvas):
+    """The windows' button (the window's, the panel's, Settings'), drawn here, the same on every system: Tk's own is
+    the system's on macOS, light grey whatever bg says (#66). An icon before the text, another after it (key: the key
+    that presses it, or the arrow of a menu). What it is now is its look(): "grey"; "accent", the next step; "ghost",
+    quiet, on the colour under it; "tool", the active tool; "tab" and "tab off", the open tab and the others.
 
-    _BUTTON_ONLY = ("command", "overrelief", "default", "repeatdelay", "repeatinterval")
+    It answers as a tk.Button to what the windows ask: configure / cget / [] of text, command, state, font, icon and
+    key, bg and fg (its colours now, read only), invoke(). The command runs on a click released over it, or on Space
+    when Tab has brought it the focus; never while it is disabled."""
+    # kind: its colour, its text's, and both under the pointer (None: the colour under the button)
+    LOOKS = {"grey": (BTN, FG, BTN_HI, FG), "accent": (ACCENT, ON_ACCENT, ACCENT_HI, ON_ACCENT),
+             "ghost": (None, DIM, BTN, FG), "tool": (ACCENT_SOFT, ACCENT, ACCENT_SOFT, ACCENT),
+             "tab": (None, FG, None, FG), "tab off": (None, DIM, None, FG)}
+    OWN = ("text", "command", "state", "font", "icon", "key")
 
-    def __init__(self, master=None, cnf=None, **kw):
-        kw = {**(cnf or {}), **kw}
-        self._command = kw.pop("command", None)
-        for o in self._BUTTON_ONLY[1:]:
-            kw.pop(o, None)
-        super().__init__(master, **kw)
-        self._down = False
-        self.bind("<ButtonPress-1>", self._press, add="+")
-        self.bind("<ButtonRelease-1>", self._release, add="+")
+    def __init__(self, master, kind="grey", k=1.0, padx=12, height=28, gap=8, **own):
+        """padx, height, gap (between icon and text): at 96 dpi, k times that here (a taller font: as tall as it
+        needs)."""
+        self._under = str(master.cget("bg"))
+        super().__init__(master, bg=self._under, highlightthickness=0, bd=0, cursor="hand2")
+        self.k, self.padx, self.high, self.gap, self.kind = k, padx, height, gap, kind
+        self.own = {"text": "", "command": None, "state": "normal", "font": "TkDefaultFont", "icon": None, "key": None}
+        self._over = self._down = self._focus = False
+        for seq, f in (("<Enter>", self._enter), ("<Leave>", self._leave), ("<ButtonPress-1>", self._press),
+                       ("<ButtonRelease-1>", self._release), ("<Configure>", lambda e: self._draw()),
+                       ("<KeyRelease-space>", lambda e: self.invoke()), ("<FocusIn>", lambda e: self._focused(True)),
+                       ("<FocusOut>", lambda e: self._focused(False))):
+            self.bind(seq, f)
+        self.configure(**own)
 
+    # what it shows
+    def look(self, kind):
+        """Another of its kinds, from now on."""
+        if kind != self.kind:
+            self.kind = kind
+            self._draw()
+
+    def colours(self):
+        """(its colour, its text's) now."""
+        face, ink, face_over, ink_over = self.LOOKS[self.kind]
+        if self.own["state"] == "disabled":
+            face, ink = (BTN if self.kind == "accent" else face), OFF  # never dimmed text on yellow
+        elif self._over:
+            face, ink = face_over, ink_over
+        return face or self._under, ink
+
+    def _font(self):
+        f = self.own["font"]
+        fonts = self.nametowidget(".").__dict__.setdefault("_look_fonts", {})
+        if f not in fonts:
+            fonts[f] = tkfont.Font(root=self, font=f)
+        return fonts[f]
+
+    def _parts(self):
+        """[(what, its width)] from left to right, and the room between two."""
+        px, own = round(16 * self.k), self.own
+        return ([("icon", px)] if own["icon"] else []) + ([("text", self._font().measure(own["text"]))]
+                                                          if own["text"] else []) + (
+            [("key", px)] if own["key"] else []), round(self.gap * self.k)
+
+    def _measure(self):
+        """The size it asks for: its content's, with room around."""
+        parts, gap = self._parts()
+        padx = round((self.padx if self.own["text"] else 7) * self.k)
+        w = sum(w for __, w in parts) + gap * max(0, len(parts) - 1) + 2 * padx
+        h = max(round(self.high * self.k), self._font().metrics("linespace") + round(8 * self.k))
+        super().configure(width=w, height=h)
+
+    def _draw(self):
+        self.delete("all")
+        w, h = self.winfo_width(), self.winfo_height()
+        if w <= 1 or h <= 1:  # not shown yet: <Configure> will tell
+            return
+        face, ink = self.colours()
+        self._box(w, h, face)
+        parts, gap = self._parts()
+        free = w - sum(x for __, x in parts) - gap * max(0, len(parts) - 1)
+        text = self.own["text"]
+        if free < 0:  # narrower than its text: shortened, as a file's name is
+            room = max(0, dict(parts).get("text", 0) + free - round(8 * self.k))
+            text = elide(text, self._font(), room)
+            parts = [(n, self._font().measure(text) if n == "text" else x) for n, x in parts]
+            free = w - sum(x for __, x in parts) - gap * max(0, len(parts) - 1)
+        x, px = free // 2, round(16 * self.k)
+        for name, wide in parts:
+            if name == "text":
+                self.create_text(x, h // 2, text=text, font=self._font(), fill=ink, anchor="w")
+            else:
+                self.create_image(x, (h - px) // 2, image=icon(self, self.own[name], px, ink), anchor="nw")
+            x += wide + gap
+
+    def _box(self, w, h, face):
+        self.create_rectangle(0, 0, w, h, fill=face, width=0)
+        if self._focus:  # Tab brought it here
+            self.create_rectangle(0, 0, w - 1, h - 1, outline=DIM)
+
+    # as a tk.Button
     def configure(self, cnf=None, **kw):
-        if isinstance(cnf, str):  # one option asked for (configure("bg")), as tkinter allows: a Button's answer
-            return ("command", "command", "Command", "", self._command) if cnf == "command" else super().configure(cnf)
+        if isinstance(cnf, str):  # one option asked for, as tkinter allows
+            return (cnf, cnf, cnf.capitalize(), "", self.cget(cnf)) if cnf in self.OWN + ("bg", "fg") else \
+                super().configure(cnf)
         kw = {**(cnf or {}), **kw}
-        if "command" in kw:
-            self._command = kw.pop("command")
-        for o in self._BUTTON_ONLY[1:]:
-            kw.pop(o, None)
-        return super().configure(**kw) if kw else super().configure()
+        mine = {o: kw.pop(o) for o in self.OWN if o in kw}
+        if any(self.own[o] != v for o, v in mine.items()):
+            self.own.update(mine)
+            if "state" in mine:  # the canvas's too: Tab skips a disabled one
+                super().configure(state=mine["state"], cursor="hand2" if mine["state"] != "disabled" else "")
+            self._measure()
+            self._draw()
+        if kw or not mine:
+            return super().configure(**kw)
 
     config = configure
 
     def cget(self, key):
-        return self._command if key == "command" else super().cget(key)
+        if key in ("bg", "background", "fg", "foreground"):
+            return self.colours()[key[0] == "f"]
+        return self.own[key] if key in self.OWN else super().cget(key)
 
     __getitem__ = cget
 
@@ -249,11 +337,23 @@ class LabelButton(tk.Label):
         self.configure(**{key: value})
 
     def invoke(self):
-        if str(self["state"]) != "disabled" and self._command is not None:
-            return self._command()
+        if self.own["state"] != "disabled" and self.own["command"] is not None:
+            return self.own["command"]()
+
+    def _enter(self, e):
+        self._over = True
+        self._draw()
+
+    def _leave(self, e):
+        self._over = False
+        self._draw()
+
+    def _focused(self, on):
+        self._focus = on
+        self._draw()
 
     def _press(self, e):
-        self._down = str(self["state"]) != "disabled"
+        self._down = self.own["state"] != "disabled"
 
     def _release(self, e):
         down, self._down = self._down, False
@@ -261,42 +361,99 @@ class LabelButton(tk.Label):
             self.invoke()
 
 
-Button = LabelButton if MAC else tk.Button  # the window's buttons (and the Settings window's): coloured as asked
+class IconLabel(tk.Label):
+    """A label with an icon before its text, in the text's colour whatever it becomes. icon: None for none now."""
 
+    def __init__(self, master, icon=None, k=1.0, px=16, gap=6, **kw):
+        self._icon = (icon, max(1, round(px * k)), round(gap * k))
+        super().__init__(master, compound="left", **{"bd": 0, "padx": 0, "pady": 0, **kw})
+        self.icon(icon)
 
-class FlatButton(Button):
-    """The windows' button (the window's, the panel's, Settings'), with a hover colour. What it is now is its look():
-    "grey"; "accent", the next step; "ghost", quiet, on the colour under it; "tool", the active tool; "tab", the open
-    tab. Disabled, an accent one turns grey, its text dimmed on it: dimmed on the colour itself it could not be read."""
-
-    def __init__(self, master, kind="grey", **kw):
-        super().__init__(master, relief="flat", bd=0, cursor="hand2", disabledforeground=OFF, **kw)
-        self.kind, self._under = None, str(master.cget("bg"))
-        self.look(kind)
-        self.bind("<Enter>", lambda e: self.configure(bg=self._hi) if str(self["state"]) == "normal" else None)
-        self.bind("<Leave>", lambda e: self.configure(bg=self._bg))
-
-    def look(self, kind):
-        """Another of its kinds, from now on."""
-        if kind == self.kind:
-            return
-        self.kind = kind
-        self._bg, fg, self._hi = {
-            "grey": (BTN, FG, BTN_HI), "accent": (ACCENT, ON_ACCENT, ACCENT_HI), "ghost": (self._under, DIM, CARD),
-            "tool": (ACCENT_SOFT, ACCENT, ACCENT_SOFT), "tab": (self._under, FG, self._under)}[kind]
-        self._off = BTN if kind == "accent" else self._bg  # its colour when disabled
-        self.configure(bg=self._bg, fg=fg, activebackground=self._hi, activeforeground=fg)
+    def icon(self, name):
+        """Another icon."""
+        __, px, gap = self._icon
+        self._icon = (name, px, gap)
+        super().configure(image=icon(self, name, px, str(self.cget("fg")), gap) if name else "")
 
     def configure(self, cnf=None, **kw):
         out = super().configure(cnf, **kw)
-        if hasattr(self, "_off"):
-            if str(self["state"]) == "disabled":
-                super().configure(bg=self._off)
-            elif "state" in kw:  # enabled again (the hover colour, bg alone, stays)
-                super().configure(bg=kw.get("bg", self._bg))
+        if self._icon[0] and ("fg" in kw or "foreground" in kw):
+            self.icon(self._icon[0])
         return out
 
     config = configure
+
+
+class Tick(IconLabel):
+    """A box to tick and its words, drawn as the buttons are: `variable` (a BooleanVar) is turned by a click, or by
+    Space when Tab has brought it the focus; then `command` runs."""
+
+    def __init__(self, master, variable, command=None, k=1.0, **kw):
+        self.variable, self.command, self.k = variable, command, k
+        super().__init__(master, None, k, cursor="hand2", takefocus=1, **kw)
+        for seq in ("<Button-1>", "<KeyRelease-space>"):
+            self.bind(seq, lambda e: self.toggle())
+        for seq, colour in (("<FocusIn>", DIM), ("<FocusOut>", str(self.cget("bg")))):  # Tab brought it here
+            self.bind(seq, lambda e, c=colour: super(Tick, self).configure(highlightbackground=c, highlightcolor=c))
+        super().configure(highlightthickness=1, highlightbackground=self.cget("bg"))
+        self.trace = variable.trace_add("write", lambda *a: self.show())
+        self.show()
+
+    def toggle(self):
+        self.variable.set(not self.variable.get())
+        if self.command:
+            self.command()
+
+    def show(self):
+        super().configure(image=tick_picture(self, bool(self.variable.get()), self.k))
+
+
+def tick_picture(w, on, k):
+    """Tick's box, with its check mark or not."""
+    side, px, gap = round(16 * k), round(12 * k), round(8 * k)
+
+    def make():
+        im = Image.new("RGBA", (side + gap, side), (0, 0, 0, 0))
+        im.paste(BTN_HI, (0, 0, side, side))
+        if on:
+            mark = uiicons.picture("check", px, FG)
+            im.alpha_composite(mark, ((side - px) // 2, (side - px) // 2))
+        return im
+    return uiicons.kept(w, ("tick", on, side), make)
+
+
+class Choice(tk.Frame):
+    """A menu to choose from, closed: the value of `variable` and an arrow; a click opens its ["menu"] (a tk.Menu)
+    under it. Tk's own OptionMenu draws the system's mark on it, not an arrow."""
+
+    def __init__(self, master, variable, font, k=1.0):
+        super().__init__(master, bg=BTN, cursor="hand2", takefocus=1, height=round(30 * k), highlightthickness=1,
+                         highlightbackground=BTN, highlightcolor=DIM)
+        self.menu = tk.Menu(self, tearoff=0, bg=CARD, fg=FG, activebackground=BTN_HI, activeforeground=FG, bd=0,
+                            relief="flat", font=font)
+        text = tk.Label(self, textvariable=variable, font=font, fg=FG, bg=BTN, anchor="w", bd=0)
+        arrow = IconLabel(self, "chevron", k, gap=0, fg=FG, bg=BTN)
+        arrow.pack(side="right", padx=round(8 * k))
+        text.pack(side="left", fill="both", expand=True, padx=(round(9 * k), 0))
+        self.pack_propagate(False)
+        self.parts = (self, text, arrow)
+        for w in self.parts:
+            w.bind("<Button-1>", lambda e: self.open())
+            w.bind("<Enter>", lambda e: self._paint(BTN_HI))
+            w.bind("<Leave>", lambda e: self._paint(BTN))
+        for seq in ("<KeyRelease-space>", "<Down>"):
+            self.bind(seq, lambda e: self.open())
+
+    def __getitem__(self, key):
+        return self.menu if key == "menu" else super().__getitem__(key)
+
+    def _paint(self, bg):
+        for w in self.parts:
+            w.configure(bg=bg)
+        self.configure(highlightbackground=bg)
+
+    def open(self):
+        self.menu.tk_popup(self.winfo_rootx(), self.winfo_rooty() + self.winfo_height())
 
 
 class Tabs(tk.Frame):
@@ -307,16 +464,16 @@ class Tabs(tk.Frame):
         super().__init__(master, bg=master.cget("bg"))
         self.app, self.btns, self.lines = app, {}, {}
         for i, (name, title) in enumerate(titles.items()):
-            b = self.btns[name] = app.button(self, title, lambda n=name: command(n), kind="ghost")
+            b = self.btns[name] = app.button(self, title, lambda n=name: command(n), kind="tab off")
             b.grid(row=0, column=i, sticky="nsew")
-            line = self.lines[name] = tk.Frame(self, bg=LINE, height=max(2, int(2 * app.k)))
+            line = self.lines[name] = tk.Frame(self, bg=LINE, height=round(2 * app.k))
             line.grid(row=1, column=i, sticky="ew")
             self.columnconfigure(i, weight=1, uniform="tab")
 
     def show(self, name):
         """That one is the open one."""
         for n, b in self.btns.items():
-            b.look("tab" if n == name else "ghost")
+            b.look("tab" if n == name else "tab off")
             b.configure(font=self.app.f_bold if n == name else self.app.f_txt)
             self.lines[n].configure(bg=ACCENT if n == name else LINE)
 
@@ -378,28 +535,47 @@ class HintEntry(tk.Entry):
         self.configure(state=st)
 
 
+class Caveat(tk.Frame):
+    """What a model is not for: a warning sign and the words, which wrap beside it. width: the room for both."""
+
+    def __init__(self, master, app, bg, width):
+        super().__init__(master, bg=bg)
+        sign = IconLabel(self, "warning", app.k, gap=6, fg=WARN, bg=bg)
+        self.text = tk.Label(self, font=app.f_small, fg=WARN, bg=bg, anchor="w", justify="left", bd=0, pady=0,
+                             wraplength=width - round(22 * app.k))
+        sign.pack(side="left", anchor="n")
+        self.text.pack(side="left", anchor="n")
+        self.parts = (self, sign, self.text)
+
+    def say(self, text):
+        self.text.configure(text=text)
+
+
 class ModelPicker(tk.Frame):
     """The model menu: a button with the chosen model's name, what it is for and its time on this PC; a click opens
     the list, in two groups, each model with what it is best for (a Combobox line was too short to say it)."""
 
     def __init__(self, master, app, var):
-        super().__init__(master, bg=BTN, highlightthickness=1, highlightbackground=LINE, cursor="hand2")
+        super().__init__(master, bg=BTN, cursor="hand2")
         self.app, self.var, self.k = app, var, app.k
         self.meta, self.keys, self.pop = {}, [], None
-        k, pad = app.k, int(9 * app.k)
-        self.name = tk.Label(self, font=app.f_bold, fg=FG, bg=BTN, anchor="w")
-        self.time = tk.Label(self, font=app.f_small, fg=DIM, bg=BTN, anchor="e")
-        self.arrow = tk.Label(self, text=glyphs("▾"), font=app.f_txt, fg=FG, bg=BTN)
-        self.use = tk.Label(self, font=app.f_small, fg=DIM, bg=BTN, anchor="w")
+        k = app.k
+        side, top, low = round(12 * k), round(8 * k), round(2 * k)
+        self.name = tk.Label(self, font=app.f_bold, fg=FG, bg=BTN, anchor="w", bd=0, pady=0)
+        self.time = tk.Label(self, font=app.f_small, fg=DIM, bg=BTN, anchor="e", bd=0, pady=0)
+        self.arrow = IconLabel(self, "chevron", k, gap=0, fg=FG, bg=BTN)
+        self.use = tk.Label(self, font=app.f_small, fg=DIM, bg=BTN, anchor="w", bd=0, pady=0)
         # what the model is not for, always in sight (model_caveat): FLUX Fill draws people back into a crowd
-        self.caveat = tk.Label(self, font=app.f_small, fg=WARN, bg=BTN, anchor="w", justify="left")
-        self.name.grid(row=0, column=0, sticky="w", padx=(pad, 0), pady=(int(5 * k), 0))
-        self.time.grid(row=0, column=1, sticky="e", padx=(int(6 * k), 0), pady=(int(5 * k), 0))
-        self.arrow.grid(row=0, column=2, rowspan=3, padx=pad)
-        self.use.grid(row=1, column=0, columnspan=2, sticky="w", padx=(pad, 0), pady=(0, int(5 * k)))
-        self.caveat.grid(row=2, column=0, columnspan=2, sticky="w", padx=(pad, 0), pady=(0, int(5 * k)))
+        self.caveat = Caveat(self, app, BTN, app.pick_w - round((12 + 10 + 16 + 10) * k))
+        self.name.grid(row=0, column=0, sticky="w", padx=(side, 0), pady=(top, low))
+        self.time.grid(row=0, column=1, sticky="e", padx=(round(8 * k), 0), pady=(top, low))
+        self.arrow.grid(row=0, column=2, rowspan=4, padx=round(10 * k))
+        self.use.grid(row=1, column=0, columnspan=2, sticky="w", padx=(side, 0))
+        self.caveat.grid(row=2, column=0, columnspan=2, sticky="w", padx=(side, 0), pady=(low, 0))
+        self.foot = tk.Frame(self, bg=BTN, height=top)
+        self.foot.grid(row=3, column=0)
         self.columnconfigure(0, weight=1)
-        self.parts = (self, self.name, self.time, self.arrow, self.use, self.caveat)
+        self.parts = (self, self.name, self.time, self.arrow, self.use, self.foot, *self.caveat.parts)
         for w in self.parts:
             w.bind("<Button-1>", lambda e: self.open())
             w.bind("<Enter>", lambda e: self._paint(BTN_HI))
@@ -421,8 +597,7 @@ class ModelPicker(tk.Frame):
         self.use.configure(text=use)
         self.time.configure(text=t)
         caveat = self.app.model_caveat(m) if m in self.meta else ""
-        self.caveat.configure(text=glyphs("⚠  " + caveat) if caveat else "",
-                              wraplength=self.app.side_w - int(90 * self.k))
+        self.caveat.say(caveat)
         if caveat:
             self.caveat.grid()
         else:
@@ -484,10 +659,10 @@ class ModelPicker(tk.Frame):
         c.pack(fill="x")
         ws = (f, txt, head, a, b, c)
         if app.model_caveat(m):  # what it is not for, in the list too: chosen knowing it
-            d = tk.Label(txt, text=glyphs("⚠  " + app.model_caveat(m)), font=app.f_small, fg=WARN, bg=bg, anchor="w",
-                         justify="left", wraplength=wrap)
+            d = Caveat(txt, app, bg, wrap)
+            d.say(app.model_caveat(m))
             d.pack(fill="x", pady=(int(2 * k), 0))
-            ws += (d,)
+            ws += d.parts
         for w in ws + (bar,):
             w.bind("<ButtonRelease-1>", lambda e, m=m: self.pick(m))
             w.bind("<Enter>", lambda e, ws=ws: [x.configure(bg=CARD_HI) for x in ws])

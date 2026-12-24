@@ -9,8 +9,8 @@ Python. DIR's app code is imported; the Session is a stand-in (no photo yet, no 
     HEAD_HYSTERESIS px wider; widths wavering inside that band change nothing, a width going back and forth across one
     of its edges changes it once;
   - opened from the panel (master, on_close), back to the panel and reopened (reopen): zoomed again, the top bar still;
-  - the buttons (#66): Labels on macOS, in the window's colours (Aqua draws a Button its own grey), and a LabelButton
-    behaves as a button on every system;
+  - the buttons (#66): drawn by AI Remove, in the window's colours (Aqua draws a Button its own grey), and they behave
+    as buttons on every system;
   - the symbols in the texts (#69), where Tk draws with the X server's own fonts (Linux): each drawn at every size, not
     the server's dotted box (symbols()).
 One Tk for the whole test, the app's own window's (macOS's Tk does not take a second one, nor a new one after it): the
@@ -56,31 +56,31 @@ def session():
 
 def buttons(tk, ui, app, r):
     """The window's buttons (#66): on macOS Tk's Aqua theme draws a Button as the system's own, light grey whatever
-    bg says, and the window's light text could not be read on it; there they are Labels (ui.LabelButton), in the
-    colours asked for. And a LabelButton behaves as a button, here on every system: its command on a click released
-    over it, not on one released outside it nor when it is disabled; command set and read again, invoke()."""
-    b = app.lang_btn  # one of the window's own (App.button)
-    want = "Label" if ui.MAC else "Button"
-    expect(b.winfo_class() == want and str(b.cget("bg")).lower() == ui.BTN.lower(),
-           f"the window's buttons are {want}s, in the window's colours (bg {b.cget('bg')}, text {b.cget('fg')})")
+    bg says, and the window's light text could not be read on it. So they are drawn (ui.FlatButton), here on every
+    system: the text and the icons there, in the colours asked for; the command on a click released over it, not on one
+    released outside it nor when it is disabled; command set and read again, invoke()."""
+    b = app.lang_btn  # one of the window's own (App.button): a text and an icon
+    drawn = [b.type(i) for i in b.find_all()]
+    expect(isinstance(b, ui.FlatButton) and str(b.cget("bg")).lower() == ui.BTN.lower() and "text" in drawn
+           and "image" in drawn,
+           f"the window's buttons are drawn, in the window's colours (bg {b.cget('bg')}, text {b.cget('fg')}: {drawn})")
     calls = []
     top = tk.Toplevel(r)
-    lb = ui.LabelButton(top, text="Undo", command=lambda: calls.append(1), bg=ui.BTN, fg=ui.FG,
-                        disabledforeground=ui.OFF, overrelief="raised", repeatdelay=0, padx=12, pady=7)
+    lb = ui.FlatButton(top, text="Undo", icon="undo", command=lambda: calls.append(1))
     lb.pack()
     for _ in range(300):  # shown (wait_visibility can miss its event on Windows and never return)
         top.update()
         if lb.winfo_viewable():
             break
         time.sleep(0.01)
-    expect(lb.winfo_viewable() and lb.winfo_class() == "Label", "a LabelButton is shown, a Label")
+    expect(lb.winfo_viewable() and lb.winfo_width() > 30, f"a button is shown, {lb.winfo_width()} px wide")
 
     def click(x=3, y=3, rx=None):
         lb.event_generate("<ButtonPress-1>", x=x, y=y)
         lb.event_generate("<ButtonRelease-1>", x=x if rx is None else rx, y=y)
         top.update()
     click()
-    expect(calls == [1], "a LabelButton runs its command on a click released over it")
+    expect(calls == [1], "it runs its command on a click released over it")
     click(rx=-20)
     expect(calls == [1], "a press released outside it runs nothing")
     lb.configure(state="disabled")

@@ -24,16 +24,15 @@ ALT = "Option" if MAC else "Alt"
 ICON = system.ROOT / "assets" / "icon" / "airemove-256.png"
 # px (times the screen's scale) more than one row needs, for the top bar to go back to one row from two (fit_header)
 HEAD_HYSTERESIS = 24
-# The symbols in the texts where Tk draws with the X server's own fonts: Tk on X11 without Xft, as uv's Python has it on
-# Linux (its Tk's build says "no-xft"). The X server's fonts are bitmaps, misc-fixed on a stock Ubuntu (xfonts-base),
-# and a character outside Latin-1 shows only if the misc-fixed font Tk takes for that size has it: for one it lacks
-# the server answers with its default glyph, a dotted box, and Tk looks no further (#69: the Brush's ✎, the gear).
-# Which font of a size Tk takes depends on the order the server lists them in (7x13 or 12x13ja at 13 px). So there each
-# of these is drawn as a symbol that every misc-fixed font from 5x8 to 10x20 has (the bold ones too, for the ones a
-# bold text has: › »), or left out ("") where none of those says the same. Elsewhere (Windows, macOS, Tk with Xft:
-# fontconfig finds a font for each character) they stay as they are.
-CORE_GLYPHS = {"▶▶": "»", "▶": "›", "＋": "+", "↶": "←", "☀": "☼", "✦": "◆", "▾": "▼", "⚙": "≡", "⚠": "!",
-               "✓": "√", "ⓘ": "(i)", "◎": "", "✎": "", "⌫": "", "◐": "", "✂": "", "⏎": "", "⟳": ""}
+# The symbols in the sentences (a button's or a label's own is a drawn icon: uiicons.py) where Tk draws with the X
+# server's own fonts: Tk on X11 without Xft, as uv's Python has it on Linux (its Tk's build says "no-xft"). The X
+# server's fonts are bitmaps, misc-fixed on a stock Ubuntu (xfonts-base), and a character outside Latin-1 shows only if
+# the misc-fixed font Tk takes for that size has it: for one it lacks the server answers with its default glyph, a
+# dotted box, and Tk looks no further (#69). Which font of a size Tk takes depends on the order the server lists them
+# in (7x13 or 12x13ja at 13 px). So there each of these is drawn as a symbol that every misc-fixed font from 5x8 to
+# 10x20 has, or left out ("") where none of those says the same. Elsewhere (Windows, macOS, Tk with Xft: fontconfig
+# finds a font for each character) they stay as they are.
+CORE_GLYPHS = {"＋": "+", "✓": "√"}
 CORE_GLYPHS_RE = re.compile("|".join(re.escape(s) for s in sorted(CORE_GLYPHS, key=len, reverse=True)))
 CORE_FONTS = False  # whether Tk draws with the X server's fonts: check_fonts()
 

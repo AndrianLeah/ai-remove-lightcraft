@@ -75,6 +75,7 @@ class App(JobProgress):
         check_fonts(r)  # the symbols in the texts: glyphs()
         k = self.k = max(1.0, r.winfo_fpixels("1i") / 96.0)
         self.side_w = int(min(372 * k, max(300 * k, 0.34 * r.winfo_screenwidth())))  # narrower on a narrow screen
+        self.pick_w = self.side_w - int(50 * k)  # the model menu's
         self.THUMB, self.ROWTHUMB = (self.side_w - int(96 * k)) // 2, int(52 * k)
         r.title("AI Remove")
         r.configure(bg=BG)
@@ -116,9 +117,9 @@ class App(JobProgress):
 
     # ------------------------------------------------------------------------------------------ layout
     def button(self, parent, text, cmd, kind="grey", small=False, **kw):
-        """A FlatButton in the window's sizes. kind: FlatButton.look's."""
-        return FlatButton(parent, kind, text=glyphs(text), command=cmd, font=self.f_small if small else self.f_txt,
-                          padx=int(12 * self.k), pady=int((4 if small else 7) * self.k), **kw)
+        """A FlatButton in the window's sizes. kind: FlatButton.look's; icon, key: its icons."""
+        return FlatButton(parent, kind, self.k, text=text, command=cmd, font=self.f_small if small else self.f_txt,
+                          **{"height": 28 if small else 38, **kw})
 
     def font(self, size, bold=False):
         """The system's UI font: Segoe UI on Windows, the San Francisco / Helvetica family on a Mac, the desktop's
@@ -137,9 +138,8 @@ class App(JobProgress):
         """The top bar on any width (its <Configure>, a photo's name). The view controls stay at the right end of the
         photo's row while the photo's name keeps ~160 px there (or all it needs); on a narrower window they go to a
         row of their own below it. On the photo's row "Open photo…" (on its own) always stays, then, as room allows,
-        the photo's
-        name (shortened in the middle to fit), "GitHub" (else just ⓘ), the version and, last, the mode of a photo
-        opened on its own."""
+        the photo's name (shortened in the middle to fit), "GitHub" (else just its icon), the version and, last, the
+        mode of a photo opened on its own."""
         W = self.head.winfo_width()
         if W <= 1:
             return
@@ -153,10 +153,11 @@ class App(JobProgress):
             self.head_l.configure(width=1, height=self.head_l.winfo_reqheight())
             self.head_l.pack_propagate(False)
 
-        def width(lbl, text, pad):  # what a label takes with this text: the text, its own border, its padding
+        def width(lbl, text, pad):  # what a label takes with this text: the text, its own border and icon, its padding
             f = tkfont.Font(font=lbl.cget("font"))
-            return (f.measure(text) + lbl.winfo_reqwidth() - f.measure(lbl.cget("text")) + int(pad * k)) if text else 0
-        ver, gh_full, gh_short = A.system.VERSION, glyphs("ⓘ  GitHub"), glyphs("ⓘ")
+            return (f.measure(text) + lbl.winfo_reqwidth() - f.measure(lbl.cget("text")) + int(pad * k)
+                    if text or lbl is self.repo_lbl else 0)
+        ver, gh_full, gh_short = A.system.VERSION, "GitHub", ""  # without its word GitHub keeps its icon
         title_w = width(self.title, self.title_text, 12)
         fixed = self.app_lbl.winfo_reqwidth() + int(18 * k) + (
             self.open_btn.winfo_reqwidth() if self.open_btn.winfo_manager() else 0)
@@ -241,7 +242,7 @@ class App(JobProgress):
         row = self.status_row = tk.Frame(sbar, bg=BG)
         row.pack(fill="x", padx=int(16 * k), pady=(int(5 * k), int(8 * k)))
         # shown while something is generated: the first variant may be the one, no need to wait for the others
-        self.stop_btn = self.button(row, "■  " + _("Stop") + "  (Esc)", self.stop_jobs, small=True)
+        self.stop_btn = self.button(row, _("Stop") + "  (Esc)", self.stop_jobs, small=True, icon="stop")
         self.status = tk.Label(row, text="", font=self.f_small, fg=DIM, bg=BG)
         self.status.pack(side="left")
         self.hint_lbl = tk.Label(row, text="", font=self.f_small, fg=DIM, bg=BG)
@@ -271,9 +272,9 @@ class App(JobProgress):
         seg = tk.Frame(sel, bg=LINE)
         seg.pack(fill="x")
         self.tool_btns = {}
-        for i, (name, text) in enumerate((("sam", "◎  " + _("SAM click")), ("brush", "✎  " + _("Brush")),
-                                                 ("erase", "⌫  " + _("Eraser")))):
-            b = self.button(seg, text, lambda n=name: self.set_tool(n), small=True)
+        for i, (name, text, icon_) in enumerate((("sam", _("SAM click"), "click"), ("brush", _("Brush"), "brush"),
+                                                 ("erase", _("Eraser"), "eraser"))):
+            b = self.button(seg, text, lambda n=name: self.set_tool(n), small=True, icon=icon_, padx=8, gap=6)
             b.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 1, 0))
             seg.columnconfigure(i, weight=1)
             self.tool_btns[name] = b
@@ -298,7 +299,7 @@ class App(JobProgress):
         self.size_scale.pack(side="left", fill="x", expand=True, padx=int(8 * k))
         urow = tk.Frame(sel, bg=CARD)
         urow.pack(fill="x", pady=(int(10 * k), 0))
-        self.undo_btn = self.button(urow, "↶  " + _("Undo"), self.undo, small=True)
+        self.undo_btn = self.button(urow, _("Undo"), self.undo, small=True, icon="undo")
         self.undo_btn.pack(side="left", fill="x", expand=True)
         self.clear_btn = self.button(urow, _("Clear"), self.clear, small=True)
         self.clear_btn.pack(side="left", fill="x", expand=True, padx=(int(6 * k), 0))
@@ -306,7 +307,7 @@ class App(JobProgress):
         self.shadow_wait, self.shadow_found, self.shadow_next = 0, [], None
         # SAM 3 (Describe "shadow") or OSOR installed: they find the objects' shadows (and reflections)
         if self.s.shadow_model() or engines.installed("sam3"):
-            self.shadow_btn = self.button(sel, "☀  " + _("Include the shadow"), self.include_shadow, small=True)
+            self.shadow_btn = self.button(sel, _("Include the shadow"), self.include_shadow, small=True, icon="shadow")
             self.shadow_btn.configure(state="disabled")
             self.shadow_btn.pack(fill="x", pady=(int(6 * k), 0))
 
@@ -316,8 +317,8 @@ class App(JobProgress):
         self.model_lbl = tk.Label(mrow, text=_("Model"), font=self.f_small, fg=DIM, bg=CARD)
         self.model_lbl.pack(side="left")
         # what the model is good at: one click away (the menu itself says it in a few words)
-        self.info_btn = tk.Label(mrow, text=glyphs("ⓘ  " + _("What it does")), font=self.f_small, fg=DIM, bg=CARD,
-                                 cursor="hand2")
+        self.info_btn = IconLabel(mrow, "info", k, text=_("What it does"), font=self.f_small, fg=DIM, bg=CARD,
+                                  cursor="hand2")
         self.info_btn.pack(side="right")
         self.info_btn.bind("<Button-1>", lambda e: self.toggle_model_info())
         self.model_var = tk.StringVar()
@@ -347,13 +348,13 @@ class App(JobProgress):
         self.count = Stepper(vrow, int(A.setting("variants", self.args.variants or 2)), 1, 8, self,
                              on_change=lambda: (self.update_more(), self.n_variants()))  # remembered at once
         self.count.pack(side="right")
-        self.gen_btn = self.button(gen, _("Remove selection") + "  ⏎", self.remove_selection, kind="accent")
+        self.gen_btn = self.button(gen, _("Remove selection"), self.remove_selection, kind="accent", key="return")
         self.gen_btn.configure(state="disabled", font=self.f_bold)
         self.gen_btn.pack(fill="x", pady=(int(12 * k), 0))
         # the selection as its parts (airemove.split_selection), each a removal that waits: a model for each, then
         # "Generate" (more_btn); "Remove selection" does the same at once, with the model above for all of them
-        self.split_btn = self.button(gen, "✂  " + _("Split into parts: a model for each"), self.split_selection,
-                                     small=True)
+        self.split_btn = self.button(gen, _("Split into parts: a model for each"), self.split_selection, small=True,
+                                     icon="split")
         self.split_btn.configure(state="disabled")
         self.split_btn.pack(fill="x", pady=(int(6 * k), 0))
         # the same settings, for the removal shown in the panel: its first variants ("Generate", a part that waits),
@@ -362,7 +363,7 @@ class App(JobProgress):
         self.more_btn.configure(state="disabled")
         self.more_btn.pack(fill="x", pady=(int(6 * k), 0))
         # every part still waiting, in their order, with the model above (shown when two or more wait)
-        self.all_btn = self.button(gen, "", self.generate_waiting, small=True)
+        self.all_btn = self.button(gen, "", self.generate_waiting, small=True, icon="play")
         self.sam_off = False  # SAM 3 is not installed or did not start (on_no_sam)
         self.pending_gen = set()  # ids of the removals whose first variants are queued: no longer "waiting"
         self.making = None  # id of the new removal the worker is making (run_job): not "waiting" either
@@ -393,7 +394,7 @@ class App(JobProgress):
         vb.pack(fill="x", pady=(int(8 * k), 0))
         self.vb = vb
         # a long removal's variants are drawn smaller than the photo: the chosen one redrawn at its resolution
-        self.hd_btn = self.button(vb, "✦  " + _("Full detail"), self.full_detail, small=True)
+        self.hd_btn = self.button(vb, _("Full detail"), self.full_detail, small=True, icon="detail")
         self.hd_btn.configure(state="disabled")
         self.hd_btn.pack(side="left", fill="x", expand=True)
         self.del_btn = self.button(vb, _("Delete removal"), self.delete_cur, small=True)
@@ -428,8 +429,8 @@ class App(JobProgress):
         self.version_lbl = tk.Label(head, text=A.system.VERSION, font=self.f_small, fg=DIM, bg=BG)
         self.version_lbl.pack(side="left", anchor="s", padx=(int(6 * k), 0), pady=(0, int(2 * k)))
         # where AI Remove lives: the code, the releases and where to report a problem
-        repo = self.repo_lbl = tk.Label(head, text=glyphs("ⓘ  GitHub"), font=self.f_small, fg=DIM, bg=BG,
-                                        cursor="hand2")
+        repo = self.repo_lbl = IconLabel(head, "info", k, text="GitHub", font=self.f_small, fg=DIM, bg=BG,
+                                         cursor="hand2")
         repo.pack(side="left", anchor="s", padx=(int(10 * k), 0), pady=(0, int(2 * k)))
         repo.bind("<Enter>", lambda e: repo.configure(fg=FG))
         repo.bind("<Leave>", lambda e: repo.configure(fg=DIM))
@@ -446,22 +447,22 @@ class App(JobProgress):
         self.title_text = self.mode_text = ""
         # the view controls: the original held down, the zoom, and the window's language, last
         head = self.head_r
-        self.orig_btn = self.button(head, "◐  " + _("Original"), None, small=True)
+        self.orig_btn = self.button(head, _("Original"), None, small=True, icon="original")
         self.orig_btn.pack(side="left", padx=(0, int(14 * k)))
         self.orig_btn.bind("<ButtonPress-1>", lambda e: self.set_original(True), add="+")
         self.orig_btn.bind("<ButtonRelease-1>", lambda e: self.set_original(False), add="+")
         self.button(head, _("Fit"), self.zsel_reset, small=True).pack(side="left", padx=(0, int(6 * k)))
-        self.button(head, "−", lambda: self.zsel.zoom(0.8), small=True).pack(side="left")
+        self.button(head, "", lambda: self.zsel.zoom(0.8), small=True, icon="minus").pack(side="left")
         self.zoom_lbl = tk.Label(head, text=_("Fit"), font=self.f_small, fg=DIM, bg=BG, width=7)
         self.zoom_lbl.pack(side="left")
-        self.button(head, "+", lambda: self.zsel.zoom(1.25), small=True).pack(side="left")
+        self.button(head, "", lambda: self.zsel.zoom(1.25), small=True, icon="plus").pack(side="left")
         # the window's language: as LightCraft's (Auto) or one of ours; it applies at the next opening
         chosen = A.setting("language", "auto")
         self.lang_code = tk.StringVar(value=chosen if chosen in i18n.LANGUAGES else "auto")
-        self.lang_btn = self.button(head, i18n.language().upper() + "  ▾", self.show_lang_menu, small=True)
+        self.lang_btn = self.button(head, i18n.language().upper(), self.show_lang_menu, small=True, key="chevron")
         self.lang_btn.pack(side="left", padx=(int(14 * k), 0))
         # AI Remove's settings (settings.py): the apps' programs, ports and set-up, the models' folders
-        self.settings_btn = self.button(head, "⚙", self.open_settings, small=True)
+        self.settings_btn = self.button(head, "", self.open_settings, small=True, icon="settings")
         self.settings_btn.pack(side="left", padx=(int(6 * k), 0))
         self.settings_btn.bind("<Enter>", lambda e: self.status.configure(
             text=_("Settings: where LightCraft, Chromaforge and the models are; the apps' set-up")), add="+")
@@ -713,24 +714,25 @@ class App(JobProgress):
         if (reflect or (on and (r.reflects() or r.kind() != A.model_kind(m)))) and not first:
             b.pack_forget()
         else:
+            mark = "play" if first else "plus"
             if not on:
-                text = "＋  " + _("More variants for a removal (choose one below)")
+                text = _("More variants for a removal (choose one below)")
             elif first:
-                text = "▶  " + _n("Generate #{id} with {model} ({n} variant)",
-                                  "Generate #{id} with {model} ({n} variants)", n, id=r.id, model=_(MODEL_NAMES[m]))
+                text = _n("Generate #{id} with {model} ({n} variant)", "Generate #{id} with {model} ({n} variants)", n,
+                          id=r.id, model=_(MODEL_NAMES[m]))
             elif m == "lama" and any(c[0] == "LaMa" for c in r.candidates):
-                text, on = _("#{id} has LaMa's result already: choose another model", id=r.id), False
+                text, on, mark = _("#{id} has LaMa's result already: choose another model", id=r.id), False, None
             else:
-                text = "＋  " + _n("{n} more for #{id} with {model}", "{n} more for #{id} with {model}", n, id=r.id,
-                                   model=_(MODEL_NAMES[m]))
-            b.configure(text=glyphs(text), state="normal" if on else "disabled")
+                text = _n("{n} more for #{id} with {model}", "{n} more for #{id} with {model}", n, id=r.id,
+                          model=_(MODEL_NAMES[m]))
+            b.configure(text=text, icon=mark, state="normal" if on else "disabled")
             if not b.winfo_manager():
                 b.pack(fill="x", pady=(int(6 * self.k), 0),
                        after=self.split_btn if self.split_btn.winfo_manager() else self.gen_btn)
         rest = self.waiting_for(m)
         if len(rest) >= 2 and not self.writing:
-            self.all_btn.configure(text=glyphs("▶▶  " + _("Generate all {n} waiting with {model}", n=len(rest),
-                                                          model=_(MODEL_NAMES[m]))))
+            self.all_btn.configure(text=_("Generate all {n} waiting with {model}", n=len(rest),
+                                          model=_(MODEL_NAMES[m])))
             self.all_btn.pack(fill="x", pady=(int(6 * self.k), 0), after=b if b.winfo_manager() else
                               self.split_btn if self.split_btn.winfo_manager() else self.gen_btn)
         else:
@@ -836,8 +838,8 @@ class App(JobProgress):
         reflect = self.model_key() in A.REFLECTION_MODELS  # the whole photo with nothing selected; never in parts
         draw = self.model_key() in A.DRAW_MODELS  # the selection is the shape of what is drawn: never in parts
         self.gen_btn.configure(state="normal" if ((has or reflect) and ready) else "disabled",
-                               text=glyphs((_("Remove reflections") if reflect else _("Draw in the selection")
-                                            if draw else _("Remove selection")) + "  ⏎"))
+                               text=_("Remove reflections") if reflect else _("Draw in the selection") if draw else
+                               _("Remove selection"))
         self.split_btn.configure(state="normal" if (has and ready and not reflect and not draw) else "disabled")
         if reflect or draw:  # parts are for removing only: not in Fill nor Reflections
             self.split_btn.pack_forget()
@@ -1151,8 +1153,8 @@ class App(JobProgress):
         if not found:
             return
         version, url = found
-        lbl = tk.Label(self.head, text="↑  " + _("AI Remove {version} is out", version=version), font=self.f_small,
-                       fg=FG, bg=BG, cursor="hand2")
+        lbl = IconLabel(self.head, "update", self.k, text=_("AI Remove {version} is out", version=version),
+                        font=self.f_small, fg=FG, bg=BG, cursor="hand2")
         lbl.pack(side="right", padx=(0, int(14 * self.k)))
         lbl.bind("<Button-1>", lambda e: (webbrowser.open(url), self.status.configure(text=_(
             "To update, run the new version's installer: it keeps your models and your projects"))))
@@ -1538,9 +1540,10 @@ class App(JobProgress):
             lb = tk.Label(f, image=ph, bg=CARD_HI, bd=0)
             lb.image = ph
             lb.pack(padx=3, pady=(3, 0))
-            cap = tk.Label(f, text=(glyphs("✓  ") if on else "") + A.variant_text(r, label), font=self.f_small,
-                           fg=ACCENT if on else FG, bg=CARD_HI)
+            cap = IconLabel(f, "check" if on else None, self.k, gap=4, text=A.variant_text(r, label),
+                            font=self.f_small, fg=ACCENT if on else FG, bg=CARD_HI)
             cap.pack(pady=(2, 3))
+            f.cap = cap
             for w in (f, lb, cap):
                 w.bind("<Button-1>", lambda e, i=i: self.choose(i))
                 w.bind("<Double-Button-1>", lambda e: self.zoom_to(self.cur))
@@ -1586,9 +1589,7 @@ class App(JobProgress):
         self.render_main()
         self.update_row(r)
         for f, (label, __) in zip(self.tiles, r.candidates):  # the tile's caption: its strength
-            for w in f.winfo_children():
-                if isinstance(w, tk.Label) and w.cget("text").endswith("%"):
-                    w.configure(text=(glyphs("✓  ") if label == r.chosen_label() else "") + A.variant_text(r, label))
+            f.cap.configure(text=A.variant_text(r, label))
 
     def strength_done(self):
         """The slider let go: the tiles redrawn and the project saved (the DNG on the next save)."""
@@ -1640,7 +1641,9 @@ class App(JobProgress):
         r.chosen, r.user_picked = i, True
         A.log(f"#{r.id}: picked {r.chosen_label()}")
         for j, f in enumerate(self.tiles):
-            f.configure(highlightbackground=ACCENT if j == i else BG)
+            f.configure(highlightbackground=ACCENT if j == i else CARD_HI)
+            f.cap.icon("check" if j == i else None)
+            f.cap.configure(fg=ACCENT if j == i else FG)
         self.update_row(r)
         self.render_main()
         self.update_buttons()
@@ -1663,7 +1666,7 @@ class App(JobProgress):
         else:
             self.model_info.pack_forget()
             self.info_pad.pack(after=above, fill="x")
-        self.info_btn.configure(text=glyphs("ⓘ  " + (_("Hide") if self.show_info else _("What it does"))))
+        self.info_btn.configure(text=_("Hide") if self.show_info else _("What it does"))
 
     def toggle_model_info(self):
         self.show_info = not self.show_info

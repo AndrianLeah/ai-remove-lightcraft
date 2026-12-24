@@ -1,10 +1,14 @@
 """The look: which button is yellow, the next step (uitheme.next_step), in the window and in the panel."""
+import ast
 import types
+from pathlib import Path
 
+import numpy as np
 import pytest
 
 import rig
 import ui
+import uiicons
 import uitheme
 
 
@@ -89,3 +93,32 @@ def test_dark_title_only_where_it_is_windows(monkeypatch):
     monkeypatch.setattr(uitheme, "WIN", True)
     uitheme.dark_title(top)
     assert bound == ["<Map>"]  # and at each: Tk's new window after overrideredirect is white
+
+
+# ---- the drawn icons (uiicons)
+@pytest.mark.parametrize("name", sorted(uiicons.ICONS))
+def test_an_icon_is_drawn_whole_at_every_scale(name):
+    for px in (12, 16, 20, 24, 32):
+        a = np.asarray(uiicons.mask(name, px))
+        assert a.shape == (px, px) and a.max() > 128  # there
+        if name not in uiicons.FILLED:
+            edge = np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]])
+            assert edge.max() < 128, "cut by its picture's edge"
+
+
+def test_an_icon_has_its_texts_colour():
+    im = uiicons.picture("plus", 16, "#f5c518", after=6)
+    assert im.size == (22, 16) and im.getpixel((8, 8))[:3] == (0xf5, 0xc5, 0x18)
+    assert im.getpixel((8, 8))[3] > 128 and im.getpixel((21, 8))[3] == 0
+
+
+def test_no_symbol_is_typed_where_an_icon_is_drawn():
+    """A typed symbol comes from whatever font has it, or is a dotted box (#69): only sentences keep some, and those
+    have a stand-in (uitheme.CORE_GLYPHS)."""
+    typed = set("▶↶☀✦▾⚙⚠ⓘ◎✎⌫◐✂⏎⟳●■")
+    for f in ("ui", "panel", "settings", "uiwidgets"):
+        tree = ast.parse(Path(uitheme.__file__).with_name(f"{f}.py").read_text(encoding="utf-8"))
+        docs = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr)}
+        found = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)
+                 and id(n) not in docs and typed & set(n.value)]
+        assert not found

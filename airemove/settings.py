@@ -408,10 +408,11 @@ class Window:
             return False
 
     # -------------------------------------------------------------- layout
-    def button(self, master, text, cmd, accent=False, small=True):
-        return self.ui.FlatButton(master, "accent" if accent else "grey", text=self.ui.glyphs(text), command=cmd,
+    def button(self, master, text, cmd, accent=False, small=True, **kw):
+        """The window's button in Settings' sizes; icon, key: its icons."""
+        return self.ui.FlatButton(master, "accent" if accent else "grey", self.k, text=text, command=cmd,
                                   font=self.f_bold if accent else (self.f_small if small else self.f_txt),
-                                  padx=int(9 * self.k), pady=int(3 * self.k))
+                                  **{"height": 32 if accent else 28, **kw})
 
     def label(self, master, text, fg=None, font=None, wrap=0, **kw):
         ui = self.ui
@@ -434,7 +435,7 @@ class Window:
         foot = tk.Frame(self.top, bg=ui.BG)
         foot.pack(side="bottom", fill="x", padx=pad, pady=(int(8 * k), pad))
         self.button(foot, _("Close"), self.close, small=False).pack(side="right")
-        self.refresh_btn = self.button(foot, "⟳  " + _("Look again"), self.refresh, small=False)
+        self.refresh_btn = self.button(foot, _("Look again"), self.refresh, small=False, icon="refresh")
         self.refresh_btn.pack(side="right", padx=(0, int(8 * k)))
         self.status = self.label(foot, "", fg=ui.DIM, font=self.f_small, bg=ui.BG)
         self.status.pack(side="left", fill="x", expand=True)
@@ -490,8 +491,8 @@ class Window:
             self.label(cell, note, fg=note_fg or ui.DIM, font=self.f_small, wrap=width).pack(fill="x")
         bf = tk.Frame(box, bg=ui.CARD)
         bf.grid(row=r, column=2, sticky="ne", pady=int(2 * k))
-        for text, cmd in buttons:
-            self.button(bf, text, cmd).pack(side="left", padx=(int(4 * k), 0))
+        for text, cmd, *key in buttons:
+            self.button(bf, text, cmd, key=key[0] if key else None).pack(side="left", padx=(int(4 * k), 0))
         return cell
 
     def draw(self):
@@ -523,7 +524,8 @@ class Window:
             state, fg = _("open · does not answer on port {port}", port=a["port"]), ui.WARN
         else:
             state, fg = _("closed"), ui.DIM
-        self.label(title, "●  " + state, fg=fg, font=self.f_small).pack(side="left", padx=(int(10 * k), 0))
+        ui.IconLabel(title, "dot", k, px=8, gap=8, text=state, fg=fg, bg=ui.CARD, font=self.f_small).pack(
+            side="left", padx=(int(10 * k), 0))
         busy = h.key in self.busy
         # the program and the command line
         how = a["app_how"]
@@ -531,7 +533,7 @@ class Window:
         if a["app"] and h.names_of(a["app"]) is not None:
             note += (" · " if note else "") + _("its program's name: {name}", name=h.names_of(a["app"]).exe)
         self.row(box, 1, _("Program"), a["app"] or _("not found"), note,
-                 buttons=[(_("Change") + "  ▾", lambda b=None, h=h: self.program_menu(h))])
+                 buttons=[(_("Change"), lambda b=None, h=h: self.program_menu(h), "chevron")])
         cli_note = _(HOW[a["cli_how"]], variable=next((v for v in h.own_vars("CLI") if os.environ.get(v)), "")) \
             if a["cli_how"] in HOW else ""
         if not a["cli"]:
@@ -614,11 +616,12 @@ class Window:
         tk, ui = self.tk, self.ui
         a = self.apps.get(h.key) or {}
         m = tk.Menu(self.top, tearoff=0, bg=ui.CARD, fg=ui.FG, activebackground=ui.BTN_HI, activeforeground=ui.FG,
-                    bd=0, relief="flat", font=self.f_small)
+                    selectcolor=ui.ACCENT, bd=0, relief="flat", font=self.f_small)
+        self.program_now = tk.StringVar(self.top, next((p for p, __ in a.get("apps") or []
+                                                        if _same(p, a.get("app"))), ""))  # its mark: the menu's own
         for p, how in a.get("apps") or []:
-            mark = ui.glyphs("✓  ") if _same(p, a.get("app")) else "     "
-            m.add_command(label=f"{mark}{p}   ({_(HOW.get(how, how), variable='')})",
-                          command=lambda p=p: self.do("program", h, p))
+            m.add_radiobutton(label=f"{p}   ({_(HOW.get(how, how), variable='')})", value=p,
+                              variable=self.program_now, command=lambda p=p: self.do("program", h, p))
         if a.get("apps"):
             m.add_separator()
         m.add_command(label=_("Choose the program…"), command=lambda: self.pick_program(h))
