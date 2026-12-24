@@ -1,5 +1,5 @@
 """The widgets of AI Remove's windows: the zoomable photo view, scrolling panels, buttons and labels with an icon,
-steppers, text fields with a hint, the model menu. Moved out of ui.py, which still offers every name here
+sliders, steppers, text fields with a hint, the model menu. Moved out of ui.py, which still offers every name here
 (from uiwidgets import *)."""
 import tkinter as tk
 from tkinter import font as tkfont, ttk
@@ -129,21 +129,68 @@ class ZoomView:
         return 0 if self.img is None else round(self.scale() * 100)
 
 
-class Scroll(tk.Frame):
-    """A vertically scrollable frame (self.inner holds the content, as wide as the frame)."""
+class ScrollBar(ttk.Scrollbar):
+    """A thin scrollbar at its master's right edge, over the content's margin: a round-ended thumb, no arrows, there
+    only while there is something to scroll. bg: the colour under it; edge: its distance from the edge (at 96 dpi);
+    on_show(shown) is told when it comes and goes."""
 
-    def __init__(self, master, height, width, bg=None):
+    def __init__(self, master, command, k, bg, edge=3, on_show=None):
+        self.shown, self.on_show = False, on_show
+        super().__init__(master, orient="vertical", command=command, style=self.look(master, k, bg, edge))
+
+    @staticmethod
+    def look(w, k, bg, edge):
+        """Its ttk style's name: the thumb is a picture, stretched between its round ends."""
+        st, wide, edge = ttk.Style(w), max(4, round(6 * k)), max(2, round(edge * k))
+        thumb, name = f"Look{edge}.Scrollbar.thumb", f"Look{edge}{bg[1:]}.Vertical.TScrollbar"
+
+        def picture(colour):
+            im = Image.new("RGBA", (wide + 2 * edge, 4 * wide), colour + "00")
+            dot = uiicons.picture("dot", wide, colour)
+            im.paste(dot, (edge, 0))
+            im.paste(dot, (edge, 3 * wide))
+            im.paste(colour, (edge, wide // 2, edge + wide, 3 * wide + wide // 2))
+            return im
+        if thumb not in st.element_names():
+            rest, over = (uiicons.kept(w, (thumb, c), lambda c=c: picture(c)) for c in (RAIL, "#6a6a6a"))
+            st.element_create(thumb, "image", rest, ("pressed", over), ("active", over), border=(0, wide), sticky="ns")
+        st.layout(name, [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
+            (thumb, {"expand": "1", "sticky": "ns"})]})])
+        st.configure(name, **dict.fromkeys(("background", "troughcolor", "bordercolor", "lightcolor", "darkcolor"), bg))
+        return name
+
+    def set(self, first, last):
+        super().set(first, last)
+        shown = float(first) > 0 or float(last) < 1
+        if shown != self.shown:
+            self.shown = shown
+            if shown:
+                self.place(relx=1, rely=0, relheight=1, anchor="ne")
+            else:
+                self.place_forget()
+            if self.on_show:
+                self.on_show(shown)
+
+
+class Scroll(tk.Frame):
+    """A vertically scrollable frame (self.inner holds the content, as wide as the frame, less the scrollbar while
+    there is one)."""
+
+    def __init__(self, master, height, width, k=1.0, bg=None):
         bg = bg or CARD
         super().__init__(master, bg=bg)
         self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, height=height, width=width)
-        sb = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview, style="AI.Vertical.TScrollbar")
+        self.bar = ScrollBar(self, self.canvas.yview, k, bg, edge=0, on_show=lambda shown: self._fit())
         self.inner = tk.Frame(self.canvas, bg=bg)
         self.inner.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
         self.win = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
-        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self.win, width=e.width))
-        self.canvas.configure(yscrollcommand=sb.set)
-        self.canvas.pack(side="left", fill="both", expand=True)
-        sb.pack(side="left", fill="y")
+        self.canvas.bind("<Configure>", lambda e: self._fit())
+        self.canvas.configure(yscrollcommand=self.bar.set)
+        self.canvas.pack(fill="both", expand=True)
+
+    def _fit(self):
+        room = self.bar.winfo_reqwidth() + 2 if self.bar.shown else 0
+        self.canvas.itemconfigure(self.win, width=self.canvas.winfo_width() - room)
 
 
 class Panel(tk.Frame):
@@ -153,10 +200,10 @@ class Panel(tk.Frame):
     is packed to expand (the variants) grows. fit() follows the content's size: the window calls it on every poll,
     as no event says that a frame's requested size changed."""
 
-    def __init__(self, master, k, bg):
+    def __init__(self, master, k, bg, edge=3):
         super().__init__(master, bg=bg)
         self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, yscrollincrement=int(24 * k))
-        self.sb = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview, style="AI.Vertical.TScrollbar")
+        self.sb = ScrollBar(self, self.canvas.yview, k, bg, edge)
         self.inner = tk.Frame(self.canvas, bg=bg)
         self.win = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
         self.canvas.configure(yscrollcommand=self.sb.set)
@@ -172,13 +219,100 @@ class Panel(tk.Frame):
         scrolls = req > h
         if scrolls != self.scrolls:
             self.scrolls = scrolls
-            if scrolls:
-                self.sb.place(relx=1, rely=0, relheight=1, anchor="ne")
-            else:
-                self.sb.place_forget()
+            if not scrolls:
                 self.canvas.yview_moveto(0)
         self.canvas.itemconfigure(self.win, width=w, height=max(req, h))
         self.canvas.configure(scrollregion=(0, 0, w, max(req, h)))
+
+
+class Slider(tk.Canvas):
+    """A slider: a thin rail, the part before the thumb lighter, a round thumb, all grey (it sets something, it is not
+    the next step). It answers and behaves as a ttk.Scale: get(), set() (which runs the command, as any change does);
+    the thumb is dragged, a press on the rail moves it by 1 towards it, again while it is held, the middle and the
+    right button bring it there; with the focus (Tab) the arrows move it by 1, with Ctrl by 10, Home and End to its
+    ends."""
+
+    def __init__(self, master, k=1.0, from_=0, to=100, command=None):
+        bg = str(master.cget("bg"))
+        super().__init__(master, bg=bg, height=round(20 * k), width=round(100 * k), highlightthickness=0, bd=0)
+        self.k, self.lo, self.hi, self.command, self.v = k, from_, to, command, float(from_)
+        self._grab = self._again = None  # where the thumb was taken; the next step of a press held on the rail
+        self._focus = False
+        for seq, f in (("<Configure>", lambda e: self._draw()), ("<ButtonPress-1>", self._press),
+                       ("<B1-Motion>", self._move), ("<ButtonRelease-1>", self._release),
+                       ("<FocusIn>", lambda e: self._focused(True)), ("<FocusOut>", lambda e: self._focused(False))):
+            self.bind(seq, f)
+        for b in "23":
+            self.bind(f"<ButtonPress-{b}>", self._jump)
+            self.bind(f"<B{b}-Motion>", self._move)
+            self.bind(f"<ButtonRelease-{b}>", self._release)
+        for keys, d in ((("<<PrevChar>>", "<<PrevLine>>"), -1), (("<<NextChar>>", "<<NextLine>>"), 1),
+                        (("<<PrevWord>>", "<<PrevPara>>"), -10), (("<<NextWord>>", "<<NextPara>>"), 10)):
+            for key in keys:
+                self.bind(key, lambda e, d=d: self.set(self.v + d))
+        self.bind("<<LineStart>>", lambda e: self.set(self.lo))
+        self.bind("<<LineEnd>>", lambda e: self.set(self.hi))
+
+    def get(self):
+        return self.v
+
+    def set(self, v):
+        self.v = min(max(float(v), self.lo), self.hi)
+        self._draw()
+        if self.command:
+            self.command(self.v)
+
+    def _x(self, v=None):
+        """Where the thumb's middle is for a value (the present one)."""
+        r = round(14 * self.k) / 2
+        return r + ((self.v if v is None else v) - self.lo) / (self.hi - self.lo) * (self.winfo_width() - 2 * r)
+
+    def _value(self, x):
+        r = round(14 * self.k) / 2
+        return self.lo + (x - r) / max(1, self.winfo_width() - 2 * r) * (self.hi - self.lo)
+
+    def _draw(self):
+        self.delete("all")
+        w, h, k = self.winfo_width(), self.winfo_height(), self.k
+        if w <= 1:
+            return
+        side, thick = round(14 * k), max(2, round(4 * k))
+        y, x = (h - thick) // 2, round(self._x())
+        for x0, x1, colour in ((0, w, RAIL), (0, x, DIM)):  # the rail, then its part before the thumb
+            for end in (x0, x1 - thick):
+                self.create_image(end, y, image=icon(self, "dot", thick, colour), anchor="nw")
+            self.create_rectangle(x0 + thick // 2, y, x1 - thick // 2, y + thick, fill=colour, width=0)
+        self.create_image(x, h // 2, image=icon(self, "dot", side, FG))
+        if self._focus:  # Tab brought it here
+            self.create_oval(x - side // 2 - 2, h // 2 - side // 2 - 2, x + side // 2 + 1, h // 2 + side // 2 + 1,
+                             outline=DIM)
+
+    def _press(self, e):
+        if abs(e.x - self._x()) <= round(14 * self.k) / 2:
+            self._grab = e.x - self._x()
+        else:
+            self._step(1 if e.x > self._x() else -1, 300)
+
+    def _focused(self, on):
+        self._focus = on
+        self._draw()
+
+    def _step(self, d, wait=50):
+        self._again = self.after(wait, lambda: self._step(d))
+        self.set(self.v + d)
+
+    def _jump(self, e):
+        self._grab = 0
+        self._move(e)
+
+    def _move(self, e):
+        if self._grab is not None:
+            self.set(self._value(e.x - self._grab))
+
+    def _release(self, e):
+        if self._again is not None:
+            self.after_cancel(self._again)
+        self._grab = self._again = None
 
 
 class Stepper(tk.Frame):

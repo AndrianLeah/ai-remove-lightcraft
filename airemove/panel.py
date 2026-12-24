@@ -64,8 +64,8 @@ import system
 import ui
 from progress import JobProgress
 from i18n import N_, _, _n
-from ui import (ACCENT, BG, BTN, BTN_HI, CARD, CARD_HI, DIM, FG, LINE, MODEL_NAMES, OK, PROMPT_MODE, RAIL, SIDE, TABS,
-                WARN, Choice, FlatButton, HintEntry, IconLabel, ModelPicker, Stepper, Tabs, Tick, model_infos,
+from ui import (ACCENT, BG, BTN, BTN_HI, CARD, CARD_HI, DIM, FG, LINE, MODEL_NAMES, OK, PROMPT_MODE, SIDE, TABS, WARN,
+                Choice, FlatButton, HintEntry, IconLabel, ModelPicker, Slider, Stepper, Tabs, Tick, model_infos,
                 model_meta, next_step, tab_of, tile_image)
 
 # the text field's label and grey hint for each kind of text (PROMPT_MODE): the window's own texts
@@ -283,11 +283,6 @@ class Panel(JobProgress):
         st.theme_use("clam")
         st.configure("AI.Horizontal.TProgressbar", troughcolor=BTN, background=ACCENT, bordercolor=CARD,
                      lightcolor=ACCENT, darkcolor=ACCENT, thickness=max(3, int(4 * k)))
-        st.configure("AI.Horizontal.TScale", troughcolor=RAIL, background=FG, bordercolor=CARD, lightcolor=FG,
-                     darkcolor=FG, gripcount=0)
-        st.map("AI.Horizontal.TScale", background=[])
-        st.configure("AI.Vertical.TScrollbar", troughcolor=CARD, background="#3a3a3a", bordercolor=CARD,
-                     arrowcolor=DIM, lightcolor="#3a3a3a", darkcolor="#3a3a3a", gripcount=0, arrowsize=int(9 * k))
         outer = tk.Frame(r, bg=LINE)
         outer.pack(fill="both", expand=True)
         box = self.box = tk.Frame(outer, bg=CARD)
@@ -314,7 +309,7 @@ class Panel(JobProgress):
         self.button(head, "", self.open_settings, kind="ghost", small=True, icon="settings").pack(
             side="right", padx=(0, int(4 * k)))
         # the rest scrolls when it is taller than the app's window leaves room for
-        self.scroller = ui.Panel(box, k, CARD)
+        self.scroller = ui.Panel(box, k, CARD, edge=2)
         self.scroller.pack(fill="both", expand=True)
         body = self.body = tk.Frame(self.scroller.inner, bg=CARD)
         body.pack(fill="x", padx=pad, pady=(0, pad))
@@ -389,10 +384,9 @@ class Panel(JobProgress):
         tk.Label(srow, text=_("Strength").upper(), font=self.f_head, fg=DIM, bg=CARD).pack(side="left")
         self.str_lbl = tk.Label(srow, text="", font=self.f_small, fg=FG, bg=CARD)
         self.str_lbl.pack(side="right")
-        self.str_scale = ttk.Scale(self.str_row, from_=0, to=round(100 * engines.mf.REFLECTION_MAX),
-                                   orient="horizontal", style="AI.Horizontal.TScale", command=self.on_strength)
+        self.str_scale = Slider(self.str_row, k, to=round(100 * engines.mf.REFLECTION_MAX), command=self.on_strength)
         self.str_scale.pack(fill="x")
-        self.str_scale.bind("<ButtonRelease-1>", lambda e: self.strength_done())
+        self.str_scale.bind("<ButtonRelease-1>", lambda e: self.strength_done(), add="+")
         self._str_busy = False
         # 9 · on the photo in the app (its Layout Image), and the original while held
         self.photo_box = tk.Frame(body, bg=CARD)

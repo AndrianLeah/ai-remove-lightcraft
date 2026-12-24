@@ -378,11 +378,8 @@ class Window:
             top.iconphoto(False, self._icon)
         except (tk.TclError, OSError):
             pass
-        st = ttk.Style(top)
         if master is None:  # its own root: the theme whose colours can be set (the window and the panel use it too)
-            st.theme_use("clam")
-        st.configure("AISettings.Vertical.TScrollbar", troughcolor=ui.BG, background="#3a3a3a", bordercolor=ui.BG,
-                     arrowcolor=ui.DIM, lightcolor="#3a3a3a", darkcolor="#3a3a3a", gripcount=0)
+            ttk.Style(top).theme_use("clam")
         self.events, self.jobs = queue.Queue(), queue.Queue()
         self.apps, self.models, self.mdir, self.busy = {}, [], None, set()
         self.notes = {}  # app key / "models" -> (text, colour): what the last action said there
@@ -421,7 +418,6 @@ class Window:
 
     def build(self):
         tk, ui, k = self.tk, self.ui, self.k
-        from tkinter import ttk
         pad = int(16 * k)
         head = tk.Frame(self.top, bg=ui.BG)
         head.pack(fill="x", padx=pad, pady=(pad, int(4 * k)))
@@ -440,13 +436,10 @@ class Window:
         self.status = self.label(foot, "", fg=ui.DIM, font=self.f_small, bg=ui.BG)
         self.status.pack(side="left", fill="x", expand=True)
         body = tk.Frame(self.top, bg=ui.BG)
-        body.pack(fill="both", expand=True, padx=(pad, int(6 * k)))
+        body.pack(fill="both", expand=True)
         self.canvas = tk.Canvas(body, bg=ui.BG, highlightthickness=0, yscrollincrement=int(20 * k))
-        sb = ttk.Scrollbar(body, orient="vertical", command=self.canvas.yview,
-                           style="AISettings.Vertical.TScrollbar")
-        self.canvas.configure(yscrollcommand=sb.set)
-        sb.pack(side="right", fill="y")
-        self.canvas.pack(side="left", fill="both", expand=True)
+        self.canvas.configure(yscrollcommand=ui.ScrollBar(body, self.canvas.yview, k, ui.BG, edge=5).set)
+        self.canvas.pack(fill="both", expand=True, padx=pad)  # the bar comes over the right margin
         self.inner = tk.Frame(self.canvas, bg=ui.BG)
         self.win_id = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
         self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self.win_id, width=e.width))
@@ -471,7 +464,7 @@ class Window:
     def card(self):
         tk, ui, k = self.tk, self.ui, self.k
         outer = tk.Frame(self.inner, bg=ui.LINE)
-        outer.pack(fill="x", pady=(0, int(8 * k)), padx=(0, int(8 * k)))
+        outer.pack(fill="x", pady=(0, int(8 * k)))
         c = tk.Frame(outer, bg=ui.CARD)
         c.pack(fill="both", padx=1, pady=1)
         box = tk.Frame(c, bg=ui.CARD)

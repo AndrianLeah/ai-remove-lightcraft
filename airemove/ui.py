@@ -222,12 +222,6 @@ class App(JobProgress):
         st.theme_use("clam")
         st.configure("AI.Horizontal.TProgressbar", troughcolor=BG, background=ACCENT, bordercolor=BG,
                      lightcolor=ACCENT, darkcolor=ACCENT, thickness=max(3, int(3 * k)))
-        st.configure("AI.Vertical.TScrollbar", troughcolor=CARD, background="#3a3a3a", bordercolor=CARD,
-                     arrowcolor=DIM, lightcolor="#3a3a3a", darkcolor="#3a3a3a", gripcount=0, arrowsize=int(9 * k))
-        st.map("AI.Vertical.TScrollbar", background=[("active", "#4a4a4a")])
-        st.configure("AI.Horizontal.TScale", troughcolor=RAIL, background=FG, bordercolor=CARD, lightcolor=FG,
-                     darkcolor=FG, gripcount=0)  # grey: it sets something, it is not the next step
-        st.map("AI.Horizontal.TScale", background=[])
         r.configure(bg=BG)
         # small enough for a laptop at 125-150 %: the side panel scrolls (Panel), the header takes two rows (fit_header)
         r.minsize(min(int(840 * k), int(0.95 * r.winfo_screenwidth())),
@@ -294,8 +288,7 @@ class App(JobProgress):
         tk.Label(srow, text=_("Size"), font=self.f_small, fg=DIM, bg=CARD).pack(side="left")
         self.size_lbl = tk.Label(srow, text="", font=self.f_small, fg=FG, bg=CARD, width=6, anchor="e")
         self.size_lbl.pack(side="right")
-        self.size_scale = ttk.Scale(srow, from_=0, to=100, orient="horizontal", style="AI.Horizontal.TScale",
-                                    command=self.on_size_scale)
+        self.size_scale = Slider(srow, k, command=self.on_size_scale)
         self.size_scale.pack(side="left", fill="x", expand=True, padx=int(8 * k))
         urow = tk.Frame(sel, bg=CARD)
         urow.pack(fill="x", pady=(int(10 * k), 0))
@@ -370,7 +363,7 @@ class App(JobProgress):
         self.refresh_models()
 
         self.rows_hdr, rows = self.section(sp, _("Removals"))
-        self.rows = Scroll(rows, height=int((self.ROWTHUMB + 16 * k) * 3), width=self.side_w - int(60 * k))
+        self.rows = Scroll(rows, height=int((self.ROWTHUMB + 16 * k) * 3), width=self.side_w - int(60 * k), k=k)
         self.rows.pack(fill="x")
         self.rows_empty = tk.Label(self.rows.inner, font=self.f_small, fg=DIM, bg=CARD, justify="left",
                                    text=_("None yet: select something on the photo\nand press \"Remove selection\"."))
@@ -378,17 +371,16 @@ class App(JobProgress):
         self.fit_rows()
 
         self.var_title, vars_ = self.section(sp, _("Variants"), expand=True)
-        self.vars = Scroll(vars_, height=int(200 * k), width=self.side_w - int(60 * k))
+        self.vars = Scroll(vars_, height=int(200 * k), width=self.side_w - int(60 * k), k=k)
         self.vars.pack(fill="both", expand=True)
         # a reflection removal: how much of the reflection goes (Session.set_strength), shown while it is dragged
         self.str_row = tk.Frame(vars_, bg=CARD)
         tk.Label(self.str_row, text=_("Strength"), font=self.f_small, fg=DIM, bg=CARD).pack(side="left")
         self.str_lbl = tk.Label(self.str_row, text="", font=self.f_small, fg=FG, bg=CARD, width=6, anchor="e")
         self.str_lbl.pack(side="right")
-        self.str_scale = ttk.Scale(self.str_row, from_=0, to=round(100 * engines.mf.REFLECTION_MAX),
-                                   orient="horizontal", style="AI.Horizontal.TScale", command=self.on_strength)
+        self.str_scale = Slider(self.str_row, k, to=round(100 * engines.mf.REFLECTION_MAX), command=self.on_strength)
         self.str_scale.pack(side="left", fill="x", expand=True, padx=int(8 * k))
-        self.str_scale.bind("<ButtonRelease-1>", lambda e: self.strength_done())
+        self.str_scale.bind("<ButtonRelease-1>", lambda e: self.strength_done(), add="+")
         self.str_job = None
         vb = tk.Frame(vars_, bg=CARD)
         vb.pack(fill="x", pady=(int(8 * k), 0))

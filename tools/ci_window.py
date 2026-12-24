@@ -11,6 +11,7 @@ Python. DIR's app code is imported; the Session is a stand-in (no photo yet, no 
   - opened from the panel (master, on_close), back to the panel and reopened (reopen): zoomed again, the top bar still;
   - the buttons (#66): drawn by AI Remove, in the window's colours (Aqua draws a Button its own grey), and they behave
     as buttons on every system;
+  - the slider and the scrollbar: the thumb dragged, a press on the rail, the keys; the bar there only when needed;
   - the symbols in the texts (#69), where Tk draws with the X server's own fonts (Linux): each drawn at every size, not
     the server's dotted box (symbols()).
 One Tk for the whole test, the app's own window's (macOS's Tk does not take a second one, nor a new one after it): the
@@ -95,6 +96,54 @@ def buttons(tk, ui, app, r):
     expect(calls == [1, 2, 2] and lb.configure("command")[-1] is lb.cget("command")
            and lb.configure("bg")[-1].lower() == ui.BTN.lower(),
            "invoke() runs it; configure(option) answers as a Button's")
+    top.destroy()
+
+
+def sliders(tk, ui, r):
+    """The slider (ui.Slider), which answers as a ttk.Scale, and the scrollbar (ui.ScrollBar)."""
+    seen = []
+    top = tk.Toplevel(r)
+    s = ui.Slider(top, command=seen.append)
+    s.pack(fill="x")
+    sc = ui.Scroll(top, height=60, width=200)
+    sc.pack()
+    box = tk.Frame(sc.inner, height=40, width=10)
+    box.pack()
+    top.geometry("300x120")
+    for _ in range(300):
+        top.update()
+        if s.winfo_viewable() and s.winfo_width() > 250:
+            break
+        time.sleep(0.01)
+    s.set(140)
+    expect(s.get() == 100 and seen == [100], "a slider's set() keeps to its ends and runs its command")
+    s.set(50)
+    x, y = round(s._x()), s.winfo_height() // 2
+    s.event_generate("<ButtonPress-1>", x=x, y=y)
+    s.event_generate("<B1-Motion>", x=x + 40, y=y)
+    s.event_generate("<ButtonRelease-1>", x=x + 40, y=y)
+    expect(abs(s._x() - x - 40) <= 1 and seen[-1] == s.get(), f"its thumb follows the drag (50 to {s.get():.1f})")
+    was = s.get()
+    s.event_generate("<ButtonPress-1>", x=2, y=y)
+    s.event_generate("<ButtonRelease-1>", x=2, y=y)
+    expect(s.get() == was - 1, "a press on the rail moves it by 1")
+    s.event_generate("<ButtonPress-3>", x=round(s._x(20)), y=y)
+    s.event_generate("<ButtonRelease-3>", x=round(s._x(20)), y=y)
+    expect(abs(s.get() - 20) <= 1, "the right button brings it there")
+    was = s.get()
+    s.event_generate("<<NextChar>>")
+    s.event_generate("<<PrevWord>>")
+    expect(abs(s.get() - was + 9) < 0.01, "the arrows move it by 1, with Ctrl by 10")
+    top.update()
+    expect(not sc.bar.winfo_manager(), "no scrollbar where nothing scrolls")
+    box.configure(height=400)
+    for _ in range(100):
+        top.update()
+        if sc.bar.winfo_ismapped():
+            break
+        time.sleep(0.01)
+    expect(sc.bar.winfo_ismapped() and sc.inner.winfo_width() < sc.canvas.winfo_width(),
+           f"one, {sc.bar.winfo_width()} px wide, where there is something to scroll, beside the content")
     top.destroy()
 
 
@@ -282,6 +331,8 @@ def main(app_dir):
            f"restored, it keeps a size of its own: {r.winfo_width()} px of {sw} ({r.wm_geometry()})")
     begin("the buttons")
     buttons(tk, ui, app, r)
+    begin("the slider and the scrollbar")
+    sliders(tk, ui, r)
     begin("the symbols")
     symbols(tk, ui, app, r, begin)
 
