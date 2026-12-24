@@ -86,9 +86,10 @@ from fills import Fills  # noqa: E402
 
 SHORTCUT = "Cmd+Shift+X" if system.system() == "macos" else "Ctrl+Shift+X"
 MASK_PREFIXES = ("rimuovi", "remove")
-ALL_GROUPS = ["profile", "treatment", "whiteBalance", "light", "toneCurve", "color", "colorMixer", "colorGrading",
-              "effects", "vignette", "grain", "detail", "optics", "geometry", "crop", "masks", "spots", "redEye",
-              "lensBlur", "calibration"]
+# what a result takes from its photo by copy and paste; its masks go by themselves (import_stacked)
+PASTED_GROUPS = ["profile", "treatment", "whiteBalance", "light", "toneCurve", "color", "colorMixer", "colorGrading",
+                 "effects", "vignette", "grain", "detail", "optics", "geometry", "crop", "spots", "redEye",
+                 "lensBlur", "calibration"]
 NEUTRAL_GEOMETRY = {"upright": "off", "vertical": 0, "horizontal": 0, "rotate": 0, "aspect": 0, "scale": 100,
                     "offset_x": 0, "offset_y": 0}
 
@@ -347,6 +348,12 @@ def put_back(lc, steps):
                  "History.", app=lc.name, error=bad[0]))
 
 
+def export_step(path, **options):
+    """The step that exports the selected photo to that very file. "conflict": Chromaforge, and LightCraft from 0.24,
+    otherwise leave a file that is there alone and write "<name>-2" beside it, and the old one would be read."""
+    return {"command": "app.export", "params": {"path": str(path), "conflict": "overwrite", **options}}
+
+
 @not_cut
 def render_neutral(lc, pid, info, base_png, targets=(), mask_png=None, lens_png=None):
     """base_png: the whole uncropped photo as developed, without lens corrections and geometry, 2400 px long; with
@@ -360,16 +367,16 @@ def render_neutral(lc, pid, info, base_png, targets=(), mask_png=None, lens_png=
     if lens_png:
         steps += [{"command": "develop.merge", "params": {"settings": {"geometry": NEUTRAL_GEOMETRY},
                                                           "label": "AI Remove (temporaneo)"}},
-                  {"command": "app.export", "params": {"path": lens_png, "longEdge": 2400}}]
+                  export_step(lens_png, longEdge=2400)]
     if base_png:
         steps += [{"command": "develop.merge", "params": {"settings": {"optics": {"lens_profile": False, "distortion": 0},
                                                                       "geometry": NEUTRAL_GEOMETRY}, "label": "AI Remove (temporaneo)"}},
-                  {"command": "app.export", "params": {"path": base_png, "longEdge": 2400}}]
+                  export_step(base_png, longEdge=2400)]
     try:
         r = lc.run(steps
                    + ([] if not targets else
                       [{"command": "mask.adjust", "params": {"id": m["id"], "values": {"exposure": -4}}} for m in targets]
-                      + [{"command": "app.export", "params": {"path": mask_png, "longEdge": 2400}}]))
+                      + [export_step(mask_png, longEdge=2400)]))
         bad = [x for x in r if not x.get("ok")]
         if bad:
             raise Fail(f"{lc.name}: " + str(bad[0].get("error")))
@@ -606,7 +613,7 @@ def extract(lc, pid, info, targets, work, lens_png=None):
     if info.get("kind") == "image":  # its pixels are the file's: nothing to export
         dng = info["source"]["path"]
     else:
-        r = lc.run([sel, {"command": "app.export", "params": {"path": dng, "dngCompression": "uncompressed"}}])
+        r = lc.run([sel, export_step(dng, dngCompression="uncompressed")])
         if not r[-1].get("ok"):
             raise Fail("export DNG: " + str(r[-1].get("error")))
     mask_e = None
@@ -868,8 +875,10 @@ def reopen(path):
 
 # ------------------------------------------------------------------------------------------------ import into LightCraft
 def import_stacked(lc, pid, info, out_path, drop=()):
-    """The result imported, stacked on the original with its development; the masks that were only the selection
-    ("Remove…", and `drop`: the names of the masks the panel used) are deleted from the new photo."""
+    """The result imported, stacked on the original with its development, without the masks that were only the
+    selection ("Remove…", and `drop`: the names of the masks the panel used). The other masks are given to it as they
+    are, not pasted: LightCraft from 0.24 makes pasted Object and Describe masks again with SAM 3, later, and refuses
+    the ones without a click ("Split into masks" makes those)."""
     res = lc.one("library.import", {"paths": [str(out_path)], "mode": "add"})
     # a file at a path that was deleted from the library before comes back from Recently Deleted as "restored"
     ids = (res.get("imported") or []) + (res.get("restored") or []) + (res.get("duplicates") or [])
@@ -877,15 +886,16 @@ def import_stacked(lc, pid, info, out_path, drop=()):
     if not ids:
         raise Fail(_("import failed: {result}", result=res))
     nid = ids[0]
+    masks = [m for m in lc.one("photo.inspect", {"id": pid})["develop"].get("masks") or []
+             if not (m.get("name", "").strip().lower().startswith(MASK_PREFIXES) or m.get("name") in drop)]
     steps = [{"command": "photo.reload", "params": {"ids": [nid]}},
              {"command": "library.select", "params": {"ids": [pid], "active": pid}},
-             {"command": "develop.copy", "params": {"groups": ALL_GROUPS}},
+             {"command": "develop.copy", "params": {"groups": PASTED_GROUPS}},
              {"command": "library.select", "params": {"ids": [nid], "active": nid}},
-             {"command": "develop.paste", "params": {}}]
-    must(lc, steps, "develop.copy", "develop.paste")  # else the result would show the photo undeveloped
-    new = lc.one("photo.inspect", {"id": nid})
-    dels = [{"command": "mask.delete", "params": {"id": m["id"]}} for m in new["develop"]["masks"]
-            if m.get("name", "").strip().lower().startswith(MASK_PREFIXES) or m.get("name") in drop]
+             {"command": "develop.paste", "params": {}},
+             {"command": "develop.merge", "params": {"settings": {"masks": masks}, "label": "AI Remove"}}]
+    # else the result would show the photo undeveloped, or without its masks' adjustments
+    must(lc, steps, "develop.copy", "develop.paste", "develop.merge")
     # same albums as the original, so the new version shows up where the user is looking (smart albums refuse
     # additions and fill themselves; --keep-going lets those fail quietly)
     meta = [{"command": "album.addPhotos", "params": {"id": a, "ids": [nid]}} for a in info.get("albums") or []]
@@ -893,7 +903,7 @@ def import_stacked(lc, pid, info, out_path, drop=()):
         meta.append({"command": "photo.rate", "params": {"rating": info["rating"], "ids": [nid]}})
     if info.get("flag") == "pick":
         meta.append({"command": "photo.pick", "params": {"ids": [nid]}})
-    refused(lc, [{"command": "library.select", "params": {"ids": [nid], "active": nid}}] + dels + meta +
+    refused(lc, [{"command": "library.select", "params": {"ids": [nid], "active": nid}}] + meta +
             [{"command": "stack.group", "params": {"ids": [pid, nid], "top": nid, "collapsed": False}},
              {"command": "library.select", "params": {"ids": [nid], "active": nid}}])
     return nid
