@@ -74,9 +74,11 @@ def ellipse(size, box):
 def run(d, out):
     sys.path.insert(0, str(d / "airemove"))
     import airemove as ar
+    import blend
+    import kept
     from rawdng import XYZD50_TO_SRGB
 
-    ar.measured = lambda key, seconds: None  # the stand-in's times are not FLUX's: the install's estimates stay
+    kept.TIMINGS = out / "timings.json"  # the stand-in's times are not FLUX's: the install's estimates stay
     photos, work = out / "photos", out / "work"
     photos.mkdir(parents=True, exist_ok=True)
     work.mkdir(parents=True, exist_ok=True)
@@ -90,12 +92,12 @@ def run(d, out):
     expect(s.t[0] in (1, 3), f"a portrait photo: the sensor holds it on its side ({s.t})")
     flux = s.flux = StandInFLUX()
     textures = []
-    seamless = ar.blend.seamless
+    seamless = blend.seamless
 
     def recorded(*a, **k):
         textures.append(k.get("texture", True))
         return seamless(*a, **k)
-    ar.blend.seamless = recorded
+    blend.seamless = recorded
 
     # a drawing removal: square, its own kind, a prompt needed
     expect(ar.model_kind("fill") == "draw" and "fill" in ar.DRAW_MODELS, "\"fill\" is the model that draws")
@@ -158,7 +160,7 @@ def run(d, out):
            "reopened, it draws again: kind \"draw\", its variant \"Fill 1\"")
     s2.close()
     s.close()
-    ar.blend.seamless = seamless
+    blend.seamless = seamless
 
 
 def main():

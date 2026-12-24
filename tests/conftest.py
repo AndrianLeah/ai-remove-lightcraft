@@ -15,6 +15,7 @@ os.environ["AIREMOVE_LANG"] = "en"  # messages in English, whatever the computer
 os.environ["AIREMOVE_NO_UPDATE_CHECK"] = "1"
 
 import airemove as A  # noqa: E402
+import kept  # noqa: E402
 import system  # noqa: E402
 import unfinished  # noqa: E402
 
@@ -23,6 +24,6 @@ import unfinished  # noqa: E402
 def own_files(tmp_path, monkeypatch):
     """What the app writes in its install folder (airemove.json, work/*.json) goes to the test's own folder."""
     monkeypatch.setattr(system, "CONFIG_FILE", tmp_path / "airemove.json")
-    monkeypatch.setattr(A, "TIMINGS", tmp_path / "timings.json")
-    monkeypatch.setattr(A, "SETTINGS", tmp_path / "settings.json")
+    monkeypatch.setattr(kept, "TIMINGS", tmp_path / "timings.json")
+    monkeypatch.setattr(kept, "SETTINGS", tmp_path / "settings.json")
     monkeypatch.setattr(A, "UNFINISHED", unfinished.Unfinished())  # each test is a process of its own
