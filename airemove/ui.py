@@ -29,6 +29,7 @@ from PIL import Image, ImageDraw, ImageTk
 
 import airemove as A
 import engines
+import generation
 import i18n
 from i18n import _, _n, N_
 # what used to be here, in modules of its own; every name still importable from ui
@@ -980,82 +981,20 @@ class App(JobProgress):
         return units, [(op["mask"], op["describe"]) for op in self.ops if op.get("describe")]
 
     def run_job(self, r, mask, n, model, prompt, hints=None):
-        """A new removal (r None: from mask) or more variants for r, with a progress plan in expected seconds."""
+        """A new removal (r None: from mask) or more variants for r (generation.py)."""
         s = self.s
 
-        def variant_secs(kind):  # a long removal's variants are filled in squares: known once its area is
-            m = "lama" if kind == "lama" else model
-            return s.variant_seconds(r, m) if r is not None else A.expected("lama" if m == "lama" else f"{m}_variant")
-        parts = []
-        reflect = model in A.REFLECTION_MODELS  # no LaMa with it: nothing is filled
-        draw = model in A.DRAW_MODELS  # nor with something new drawn: LaMa would only remove
-        area = A.expected("reflection_area" if reflect else "area")
-        if r is None:
-            parts.append(("area", _("Preparing the area"), area))
-        elif s.leaks(r):  # made before an area could hold a long selection: it grows first (Session.fit_area)
-            parts.append(("fit", _("Preparing the area"), 2 * area))
-        elif not s.area_ready(r):  # a reopened removal: its area is rendered from the RAW at its first change
-            parts.append(("prep", _("Preparing the area"), area))
-        if (r is not None and not r.candidates and not r.counts and model != "lama" and not reflect and not draw
-                and s.thin(r)):
-            parts.append(("lama", "LaMa", variant_secs("lama")))  # a part's first variants: as a new removal's
-        if model == "lama":  # only the model the user picked runs
-            if r is None or not any(c[0] == "LaMa" for c in r.candidates):
-                parts.append(("lama", "LaMa", variant_secs("lama")))
-        else:
-            if not s.engine_loaded(model):
-                parts.append(("load", _("Loading {model}", model=A.MODELS[model]), A.expected(f"{model}_load")))
-            parts += [("variant", f"{A.MODELS[model]} {i + 1}/{n}", variant_secs("variant")) for i in range(n)]
-        total = sum(p[2] for p in parts)
-        self.post("job_start", (f"#{r.id}" if r else _("New removal"), total))
-        done = 0.0
-        i = -1
-        while i + 1 < len(parts):  # parts may change once the area is known
-            i += 1
-            kind, label, secs = parts[i]
-            if r is not None and r.deleted:
-                break
-            tag = f"#{r.id} · {label}" if r is not None else label
-            self.post("job_part", (tag, done, secs))
-            if kind in ("area", "fit"):
-                if kind == "area":
-                    r = s.new_removal(mask, hints, reflection=reflect, draw=draw)
-                    self.making = r.id  # being made: not "waiting" (a failure or Stop: it waits again)
-                    self.post("removal_new", r)
-                    if draw and s.enlarged(r, model) > A.DRAW_SOFT:  # said once it is drawn (the variant says it too)
-                        self.next_status = self.draw_note(r)
-                    if model != "lama" and not reflect and not draw and s.thin(r):  # a cord, a cable: LaMa in squares
-                        # is the best fill, in seconds
-                        A.log(f"#{r.id}: long and thin, LaMa too")
-                        parts.insert(i + 1, ("lama", "LaMa", 0.0))
-                else:
-                    s.fit_area(r)
-                    self.post("cand", r)
-                parts[i + 1:] = [(k, lb, variant_secs(k) if k in ("lama", "variant") else sec)
-                                 for k, lb, sec in parts[i + 1:]]
-                self.post("job_total", done + secs + sum(p[2] for p in parts[i + 1:]))
-            elif kind == "prep":
-                s.ensure_area(r)
-            elif kind == "lama":
-                s.run_lama(r)
-                self.post("cand", r)
-            elif kind == "load":
-                s.get_engine(model)
-            else:
-                base_done = done
-
-                def prog(step, tot, base_done=base_done, secs=secs, tag=tag, model=model):
-                    what = getattr(s.qwen, "what", None) if model == "qwen" else None  # what Qwen-Image recognised
-                    task = _("{task} · removing: {what}", task=tag, what=what) if what else tag
-                    self.post("job_exact", (_("{task} · step {i}/{total}", task=task, i=step, total=tot),
-                                            base_done + secs * step / max(1, tot)))
-                s.run_model(r, model, prompt, progress=prog)
-                if model == "qwen" and not prompt:  # what it recognised by itself (a name typed is the user's)
-                    what = getattr(getattr(s, "qwen", None), "what", None)
-                    if what:
-                        self.post("qwen_name", (r.id, what))
-                self.post("cand", r)
-            done += secs
+        def new():
+            reflect, draw = model in A.REFLECTION_MODELS, model in A.DRAW_MODELS
+            made = s.new_removal(mask, hints, reflection=reflect, draw=draw)
+            self.making = made.id  # being made: not "waiting" (a failure or Stop: it waits again)
+            self.post("removal_new", made)
+            if draw and s.enlarged(made, model) > A.DRAW_SOFT:  # said once it is drawn (the variant says it too)
+                self.next_status = self.draw_note(made)
+            return made
+        generation.run(s, r, n, model, prompt, s.holder, self.post, new, lambda r: self.post("cand", r),
+                       named=lambda r, what: self.post("qwen_name", (r.id, what)),
+                       title=f"#{r.id}" if r else _("New removal"))
         self.post("models")
 
     def run_refine(self, r, prompt):
