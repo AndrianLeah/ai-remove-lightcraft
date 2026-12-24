@@ -133,7 +133,7 @@ def develop(rgb):
 
 class StandIn:
     """LightCraft's control channel, answered here (airemove.LC with _request replaced): every command is recorded;
-    library.import gives a file an id, photo.inspect describes it (with a "Remove" mask, which the import deletes)."""
+    library.import gives a file an id, photo.inspect describes it (with a "Remove" mask, which its result does not get)."""
 
     def __init__(self, lc_class):
         self.lc = lc_class(port=1)
@@ -268,9 +268,10 @@ def run(d, out):
     dng, nid, updated = s.write_all()
     expect(dng == photos / "CI-0001-AIRemove.dng" and dng.exists() and not updated
            and nid == lc.ids.get(str(dng.resolve())), f"written {dng.name}, imported as photo {nid}")
+    masks = [p["settings"]["masks"] for c, p in lc.calls if c == "develop.merge" and "masks" in p["settings"]]
     cmds = lc.commands()
-    expect("stack.group" in cmds and "develop.paste" in cmds and "mask.delete" in cmds,
-           "stacked with the original, its development pasted, the Remove mask deleted")
+    expect("stack.group" in cmds and "develop.paste" in cmds and masks == [[]],
+           "stacked with the original, its development pasted, its masks given without the Remove one")
     s.close()
 
     # the DNG
