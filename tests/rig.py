@@ -70,7 +70,7 @@ class Photo(A.Session):
 
     def new_removal(self, mask_e, hints=None, reflection=False, draw=False):
         r = A.Removal(self.next_id, mask_e)
-        r.reflection, r.fill, r.hints = reflection, draw, list(hints or [])
+        r.reflection, r.fill, r.hints, r.reg_mask = reflection, draw, list(hints or []), mask_e
         self.next_id += 1
         self.removals.append(r)
         return r

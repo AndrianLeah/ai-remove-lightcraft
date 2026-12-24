@@ -155,6 +155,8 @@ class Areas:
         r.reflection, r.fill = reflection, draw
         self.next_id += 1
         _, r.box, r.reg_mask = plan_region(self.raw, mask_e, self.lum_e, self.t, square=draw)
+        if not reflection:  # which blends nothing
+            r.start_solver()
         self._init_area(r)
         self.removals.append(r)
         measured("reflection_area" if reflection else "area", time.time() - t0)  # a reflection's: half size
@@ -176,7 +178,7 @@ class Areas:
 
     def _init_area(self, r, upto=None):
         """The area image (photo with the earlier removals applied: those before `upto`, else all), its masks and
-        preview placement. Its blend solver is made at the first blend (Removal.membrane)."""
+        preview placement."""
         with self._area_lock:
             if r.reflection:  # shown from a half-size area (_place: _reflection_area), the model gets its own render
                 self._masks(r)
@@ -185,7 +187,6 @@ class Areas:
             srgb, r.gain = self.raw.render(r.box, r.gain, cfa=self.working_cfa(upto))  # gain None: from this area
             r.src = Image.fromarray((srgb * 255).round().astype(np.uint8))
             self._masks(r)
-            r.membrane = None
             self._place(r)
         # for adopting results made before projects existed (_work_areas); quick PNG: they are only read back
         try:

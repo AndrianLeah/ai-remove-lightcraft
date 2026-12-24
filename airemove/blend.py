@@ -13,6 +13,12 @@
 
 Works on the area image (render space, uint8 sRGB-encoded) with the grown removal mask.
 """
+import atexit
+import queue
+import threading
+import weakref
+from concurrent.futures import Future
+
 import numpy as np
 from PIL import Image
 from scipy import ndimage as ndi
@@ -21,6 +27,45 @@ from scipy.sparse.linalg import splu
 
 LUMA = np.array([0.299, 0.587, 0.114], np.float32)
 FOUR = ((-1, 0), (1, 0), (0, -1), (0, 1))
+
+
+class _Thread:
+    """A thread that does what it is given in turn, until it is given None."""
+
+    def __init__(self, name):
+        self.todo = queue.SimpleQueue()  # an executor's submit() may not be called while an object is let go, put() may
+        self.thread = threading.Thread(target=self._work, name=name, daemon=True)
+        self.thread.start()
+
+    def _work(self):
+        while do := self.todo.get():
+            do()
+            del do  # with all it holds: the next may be long in coming
+
+    def submit(self, f, *args):
+        done = Future()
+
+        def do():
+            try:
+                done.set_result(f(*args))
+            except BaseException as e:  # raised where the result is asked for
+                done.set_exception(e)
+        self.todo.put(do)
+        return done
+
+
+class _Factorized:
+    """_system(...) made on `thread` and let go there: SciPy gives a factorization's memory back only on the thread that
+    made it, let go on another it is lost until the app closes (0.9 GB for a hole of 196,000 px)."""
+
+    def __init__(self, thread, *args):
+        self.box = box = []
+        self.made = thread.submit(lambda: box.append(_system(*args)))
+        weakref.finalize(self, thread.todo.put, box.clear).atexit = False
+
+    def get(self):
+        self.made.result()
+        return self.box[0]
 
 
 def _system(mask, solve, screen=0.0):
@@ -53,7 +98,7 @@ def _system(mask, solve, screen=0.0):
 
 
 def _apply(system, d):
-    lu, bnd, ys, xs, n = system
+    lu, bnd, ys, xs, n = system.get()
     rhs = np.zeros(n)
     for b, by, bx in bnd:
         np.add.at(rhs, b, d[by, bx])
@@ -99,9 +144,12 @@ class Membrane:
             pad[:H0, :W0] = mask
             cm = pad.reshape(Hc, f, Wc, f).any(axis=(1, 3))
         self.mask = cm
-        self.harmonic = _system(cm, cm)
+        self.harmonic = _Factorized(_SOLVERS[0], cm, cm)
         depth = ndi.distance_transform_edt(mask)
-        self.local = [_system(mask, mask & (depth <= 5 * r), 1.0 / r ** 2) for r in self.REACH]  # ~0 beyond
+        self.local = [_Factorized(_SOLVERS[0], mask, mask & (depth <= 5 * r), 1.0 / r ** 2)  # ~0 beyond
+                      for r in self.REACH]
+        for system in (self.harmonic, *self.local):
+            system.get()
 
     def solve(self, d):
         """d: HxW (only the pixels just outside the mask matter) -> HxW field, harmonic inside, 0 outside."""
@@ -155,6 +203,29 @@ class Membrane:
             out[..., ch] = (self.solve(smooth[..., ch]) + self.solve_local(d[..., ch] - lo[..., ch])
                             + self.solve_local(other[..., ch], 1))
         return out
+
+
+_SOLVERS = [_Thread("solver")]  # where a Membrane's three parts are made
+_STARTED = _Thread("solvers")  # start(): one Membrane after the other
+
+
+@atexit.register
+def _end():
+    """The threads with factorizations end before Python does: cut off by it, one leaves an error that would become the
+    program's exit code (SciPy's, as it clears what the thread still has)."""
+    for t in _SOLVERS:
+        t.todo.put(None)
+    for t in _SOLVERS:
+        t.thread.join()
+
+
+def start(mask, made=None):
+    """Membrane(mask) made on a thread of its own: its Future. A second or two of work that needs only the hole, so it
+    is done while the area is rendered and the model draws. made: the one started before, kept unless it failed (no
+    memory: tried again)."""
+    if made is None or made.done() and made.exception() is not None:
+        return _STARTED.submit(Membrane, mask)
+    return made
 
 
 def _texture_outside(src, mask, win=9):

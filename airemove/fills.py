@@ -52,6 +52,7 @@ class Fills:
     def run_lama(self, r):
         t0 = time.time()
         self.check_stop()
+        r.start_solver()
         plan = self.tile_plan(r, "lama")
         raw = (engines.lama(r.src, r.mask_img) if plan is None else
                self._tiled(r, "lama", None, plan, "", r.id, progress=self.check_stop))
@@ -114,6 +115,8 @@ class Fills:
                      "least.", model=MODELS[model]))
 
     def _run_model(self, r, model, prompt, progress):
+        if model not in REFLECTION_MODELS:
+            r.start_solver()
         eng = self.get_engine(model)
         if model in REFLECTION_MODELS:
             return self._reflection_variant(r, model, eng, progress)
@@ -526,6 +529,8 @@ class Fills:
         return self.on_card(model, f"#{r.id}: Full detail", lambda: self._refine(r, model, label, plan, prompt, progress))
 
     def _refine(self, r, model, label, plan, prompt, progress):
+        if label not in r.holes:
+            r.start_solver()
         eng = self.get_engine(model)
         if model == "flux":
             eng.embeddings(f"{prompt}, {engines.DEFAULT_PROMPT}" if prompt else engines.DEFAULT_PROMPT, log)

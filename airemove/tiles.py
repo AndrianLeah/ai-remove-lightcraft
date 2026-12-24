@@ -106,8 +106,8 @@ class Plan:
         return sum(s is not None for s in self.steps)
 
     def membrane(self, k):
-        if k not in self._membranes:
-            self._membranes[k] = blend.Membrane(self.steps[k][1])
+        """The solver of square k's own hole: a Future, once per plan."""
+        self._membranes[k] = blend.start(self.steps[k][1], self._membranes.get(k))
         return self._membranes[k]
 
     def fill(self, src, fill_one, progress=None):
@@ -121,6 +121,7 @@ class Plan:
                 continue
             sl, mask, alpha = step
             sub = np.clip(state[sl], 0, 255).round().astype(np.uint8)
+            membrane = self.membrane(k)  # made while the engine draws the square
             out = np.asarray(fill_one(Image.fromarray(sub), Image.fromarray(mask.astype(np.uint8) * 255), k)
                              .convert("RGB")).astype(np.float32)
             # matched to what the square sees around its hole (the photo, the squares filled before it): the edge
@@ -129,7 +130,7 @@ class Plan:
             w = (~mask).astype(np.float32)
             d = ndi.gaussian_filter((s - out) * w[..., None], (1.2, 1.2, 0))
             d /= np.maximum(ndi.gaussian_filter(w, 1.2), 1e-3)[..., None]
-            out = out + self.membrane(k).field(d, s)
+            out = out + membrane.result().field(d, s)
             a = alpha[..., None]
             state[sl] = np.where(mask[..., None], a * out + (1 - a) * state[sl], state[sl])
             done += 1

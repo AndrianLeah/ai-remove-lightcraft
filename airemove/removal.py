@@ -218,8 +218,8 @@ class Removal:
         self.small = None  # its area as the window needs it (Session._reflection_area): no full-size render
         # the area image (render space, earlier removals applied) and its blend solver are made when first needed:
         # a reopened project shows its removals at once, and an area is rendered from the RAW only to change it or
-        # to write the DNG (_load: Session._load_area)
-        self._src, self._load, self._membrane = None, None, None
+        # to write the DNG (_load: Session._load_area), which needs no solver. _membrane: (the hole it is for, Future)
+        self._src, self._load, self._membrane = None, None, (None, None)
 
     @property
     def src(self):
@@ -231,16 +231,18 @@ class Removal:
     def src(self, im):
         self._src = im
 
+    def start_solver(self):
+        """The blend's solver for the hole as it is now, made from here on beside what comes before the first blend
+        (the area's rendering, the model): called where a variant will be made, and only there."""
+        mask, made = self._membrane
+        self._membrane = self.reg_mask, blend.start(self.reg_mask, made if mask is self.reg_mask else None)
+
     @property
     def membrane(self):
-        """blend.Membrane of the area's hole (a sparse factorization, ~0.8 s for a large area), at the first blend."""
-        if self._membrane is None:
-            self._membrane = blend.Membrane(self.reg_mask)
-        return self._membrane
-
-    @membrane.setter
-    def membrane(self, m):
-        self._membrane = m
+        """blend.Membrane of the area's hole (sparse factorizations, 1-2 s for a large area), waited for if it is still
+        being made (start_solver)."""
+        self.start_solver()
+        return self._membrane[1].result()
 
     def chosen_label(self):
         return None if self.chosen is None else self.candidates[self.chosen][0]

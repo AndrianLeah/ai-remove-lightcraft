@@ -53,6 +53,8 @@ def run(s, r, n, model, prompt, held, post, new, changed, named=lambda r, what: 
             s.fit_area(r)
             changed(r)
         elif kind == "prep":
+            if model not in A.REFLECTION_MODELS:
+                r.start_solver()
             s.ensure_area(r)
         elif kind == "lama":
             s.run_lama(r)
