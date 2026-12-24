@@ -9,6 +9,7 @@ DIR="${AIREMOVE_HOME:-$HOME/AIRemove}"
 prev=""
 for a in "$@"; do
   if [ "$prev" = "--dir" ]; then DIR="$a"; fi
+  case "$a" in --dir=*) DIR="${a#--dir=}" ;; esac
   prev="$a"
 done
 case "$DIR" in

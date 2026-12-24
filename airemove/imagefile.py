@@ -24,10 +24,8 @@ import tifffile
 from PIL import Image, JpegImagePlugin, PngImagePlugin
 
 from i18n import _, _n
+from names import EXTS, FORMATS, format_of  # noqa: F401  (offered here too)
 
-FORMATS = {".jpg": "JPEG", ".jpeg": "JPEG", ".jpe": "JPEG", ".png": "PNG", ".tif": "TIFF", ".tiff": "TIFF",
-           ".webp": "WebP", ".heic": "HEIC", ".heif": "HEIC", ".avif": "AVIF"}
-EXTS = tuple(FORMATS)
 SAVE_AS = {"JPEG": "JPEG", "PNG": "PNG", "WebP": "WEBP", "HEIC": "HEIF", "AVIF": "AVIF"}  # Pillow's format names
 # TIFF tags carried over to the result, besides the ones tifffile writes itself (description, software, date,
 # resolution): make, model, orientation, artist, copyright, XMP, IPTC, the colour profile
@@ -43,11 +41,6 @@ Image.MAX_IMAGE_PIXELS = None  # Pillow refuses 179 megapixels and more (panoram
 
 class Unsupported(ValueError):
     """A picture AI Remove cannot work on, with what to do about it."""
-
-
-def format_of(path):
-    """'JPEG', 'PNG', 'TIFF', 'WebP', 'HEIC', 'AVIF', or None (a RAW, or something else)."""
-    return FORMATS.get(Path(path).suffix.lower())
 
 
 _heif = None

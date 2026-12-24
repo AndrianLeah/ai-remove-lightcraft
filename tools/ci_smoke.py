@@ -42,6 +42,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import time
 from pathlib import Path
 
@@ -148,6 +149,13 @@ def app_check(d):
     return report(r.stdout)
 
 
+def mac_program(app):
+    """The program the Mac app starts, as its compiled script says it: osacompile may misread a path's accent."""
+    text = run(["osadecompile", app]).stdout
+    m = re.search(r'quoted form of \((.*)\) & " > /dev/null', text)
+    return run(["osascript", "-e", f"return {m.group(1)}"]).stdout.strip() if m else text
+
+
 def check(d):
     cfg = config(d)
     rep = app_check(d)
@@ -164,6 +172,9 @@ def check(d):
     uv = "uv.exe" if WIN else "uv"
     expect((d / "bin" / uv).exists() or (d / "bin" / "bin" / uv).exists(), "uv fetched into <install>/bin")
     expect(cfg.get("shortcut") and Path(cfg["shortcut"]).exists(), f"menu entry / app: {cfg.get('shortcut')}")
+    if OS == "macos":
+        exe, said = str(d / "venv" / "bin" / "airemove"), mac_program(cfg["shortcut"])
+        expect(unicodedata.normalize("NFC", said) == unicodedata.normalize("NFC", exe), f"the app starts {exe} ({said})")
     pt = project_type(cfg["shortcut"])
     want = {"windows": [str(d / "venv" / "Scripts" / "airemove.exe").lower(), "%1"], "macos": ["airemove"],
             "linux": ["airemove.xml", "mimetype=application/x-airemove-project"]}[OS]
@@ -179,6 +190,7 @@ def check(d):
     expect(cf.get("variable") == "CHROMAFORGE_CONTROL_PORT" and "cli" in cf and "program" in cf,
            f"--check: Chromaforge's current names (its variable {cf.get('variable')}, program {cf.get('program')})")
     py = d / "venv" / ("Scripts/python.exe" if WIN else "bin/python")
+    expect(run([py, "-c", "import imagecodecs"]).returncode == 0, "compressed TIFFs: imagecodecs installed")
     r = run([py, ROOT / "tools" / "ci_settings.py"])  # the install's Python: engines' model lookup checked too
     expect(r.returncode == 0, f"Chromaforge's names and the Settings window's logic: exit status 0 (it was "
                               f"{r.returncode})")

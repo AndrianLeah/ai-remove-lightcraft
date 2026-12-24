@@ -7,9 +7,12 @@ through uv. See mcp/README.md for the client configuration.
 """
 import json
 import os
+import queue
 import re
+import signal
 import subprocess
 import sys
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -17,7 +20,9 @@ from pathlib import Path
 PKG = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PKG / "airemove"))
 sys.path.insert(0, str(PKG / "installer"))
+import i18n  # noqa: E402
 import model_files as mf  # noqa: E402
+import names  # noqa: E402
 import system  # noqa: E402
 
 # what fills a removal: the window's four first (lama, rorem, flux, qwen), then SDXL and OSOR, which it keeps out of
@@ -26,6 +31,10 @@ FILL_MODELS = ["lama", "rorem", "flux", "qwen", "sdxl", "osor"]
 RETIRED = mf.RETIRED
 
 PROTOCOL = "2025-06-18"
+PROTOCOLS = ("2024-11-05", "2025-03-26", PROTOCOL)  # tools, resources and prompts are the same in all of them
+RUN_LIMIT = 900  # s: the longest a removal without a window may take
+# answered at once; the other tools take from seconds to minutes, and run one at a time beside them
+QUICK = ("ai_remove_guide", "install_status", "open_ai_remove", "project_info")
 WIN = system.system() == "windows"
 
 
@@ -119,17 +128,17 @@ light and focus, into the RAW. Select down to the ground for things that stand (
 ground is drawn; a large selection comes out soft (the note under the variant says how much).
 Each removal is separate (regenerate, choose another variant, delete it). "Save to LightCraft" (or "Save to
 Chromaforge") writes/updates the result (the DNG, or the picture's copy).
-Zoom: Ctrl/Cmd+wheel or + / -, 0 = fit; pan: wheel, middle button or Space+drag; hold "Originale" (or \\) to compare.
+Zoom: Ctrl/Cmd+wheel or + / -, 0 = fit; pan: wheel, middle button or Space+drag; hold "%ORIGINAL%" (or \\) to compare.
 Headless (no window): put a mask named "Remove" (or "Remove: <English prompt>"; "Rimuovi" works too) on the photo in
 LightCraft or Chromaforge — e.g. with the app's own MCP tools (an Object mask on the thing, renamed) — then call
 remove_with_masks (app=chromaforge when both are open); for reflections in glass, remove_reflections (the "Remove"
 masks, else the whole photo).""",
-    "troubleshoot": """- "LightCraft non risponde": LightCraft is closed, or was started before the install: restart it. On Linux
-  with Wayland its window must be visible. The control port is 7980 (LIGHTCRAFT_CONTROL_PORT); Chromaforge's is 7981
+    "troubleshoot": """- AI Remove says that LightCraft does not answer: it is closed, or was started before the install: restart it. On Linux
+  with Wayland its window must be visible. The control port is %PORT% (LIGHTCRAFT_CONTROL_PORT); Chromaforge's is %PORT2%
   (CHROMAFORGE_CONTROL_PORT; LIGHTCRAFT_CLASSIC_CONTROL_PORT for a build from before its rename). Without its own
   variable Chromaforge 26.45 takes LIGHTCRAFT_CONTROL_PORT, LightCraft's port, and only one of the two opens its channel
   (check_system says "clash"): run configure_lightcraft(apps=chromaforge), then restart Chromaforge.
-- "Chromaforge non ha accettato AI Remove": its control channel wants the token it writes at every start
+- AI Remove says that Chromaforge did not accept it: its control channel wants the token it writes at every start
   (control-token-<port> in its settings folder): restart Chromaforge.
 - First FLUX/RORem variant slow on AMD: the GPU compiles its kernels once (minutes), then it is fast.
 - Out of GPU memory: use RORem instead of FLUX (it needs 8 GB; up to 12 GB its weights stay in RAM, layer by layer
@@ -219,8 +228,7 @@ def check_system(a):
     if a.get("model_dirs"):
         rep["model_dirs"] = check_folders(a["model_dirs"])
     if rep["installed"]:
-        r = subprocess.run([str(venv_python(d)), str(d / "airemove" / "airemove.py"), "--check"], capture_output=True,
-                           text=True, encoding="utf-8", errors="replace", timeout=180)
+        r = finished([str(venv_python(d)), str(d / "airemove" / "airemove.py"), "--check"], 180)
         try:
             rep["app_check"] = json.loads(r.stdout[r.stdout.index("{"):])
         except ValueError:
@@ -351,17 +359,45 @@ def configure_lightcraft(a):
     return {"ok": False, "error": "no answer from the configuration step", "status": read_json(d / "install-status.json")}
 
 
-def _app(d, args, timeout=None, detach=False):
+def finished(cmd, timeout):
+    """cmd's CompletedProcess. After `timeout` seconds TimeoutExpired, once it and all it started have been ended: on
+    Windows the venv's python.exe only starts the real one, which would go on, holding the output this waits for."""
+    p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                         encoding="utf-8", errors="replace", start_new_session=not WIN)
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if WIN:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], stdin=subprocess.DEVNULL, capture_output=True)
+        else:
+            os.killpg(p.pid, signal.SIGKILL)
+        p.communicate()
+        raise
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
+def app_cmd(d):
+    return [str(venv_python(d)), str(d / "airemove" / "airemove.py")]
+
+
+def _open_app(d, args):
     exe = d / "venv" / ("Scripts/airemove.exe" if WIN else "bin/airemove")
-    cli = [str(venv_python(d)), str(d / "airemove" / "airemove.py")]
-    if detach:
-        target = [str(exe)] if exe.exists() else cli
-        flags = 0x00000008 | 0x00000200 if WIN else 0
-        subprocess.Popen(target + args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, creationflags=flags, start_new_session=not WIN)
-        return None
-    return subprocess.run(cli + args, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          timeout=timeout)
+    subprocess.Popen(([str(exe)] if exe.exists() else app_cmd(d)) + args, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     creationflags=0x00000008 | 0x00000200 if WIN else 0, start_new_session=not WIN)
+
+
+def _auto(what, a, more=()):
+    """airemove --auto: a removal without the window; the JSON it answers with."""
+    args = ["--auto", what, *more] + app_args(a)
+    if a.get("photo_id"):
+        args += ["--id", str(int(a["photo_id"]))]
+    try:
+        r = finished(app_cmd(install_dir()) + args, RUN_LIMIT)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": f"took more than {RUN_LIMIT // 60} minutes (see work/last-run.log)"}
+    line = next((ln for ln in reversed(r.stdout.splitlines()) if ln.startswith("{")), None)
+    return json.loads(line) if line else {"ok": False, "error": (r.stdout + r.stderr)[-1500:]}
 
 
 def open_ai_remove(a):
@@ -374,49 +410,28 @@ def open_ai_remove(a):
         return {"ok": False, "error": "neither LightCraft nor Chromaforge is reachable: open it (restart it once "
                                       "after installing)" if not a.get("app") else
                                       f"{a['app']} is not reachable: open it (restart it once after installing)"}
-    _app(d, app_args(a) + (["--id", str(int(a["photo_id"]))] if a.get("photo_id") else []), detach=True)
+    _open_app(d, app_args(a) + (["--id", str(int(a["photo_id"]))] if a.get("photo_id") else []))
     return {"ok": True, "message": "AI Remove window opening on " +
                                    (f"photo {a['photo_id']}" if a.get("photo_id") else "the app's active photo")
                                    + f" (answering: {', '.join(h.name for h in hosts)})"}
 
 
 def remove_with_masks(a):
-    d = install_dir()
     model = str(a.get("model") or "rorem").lower()
     model = RETIRED.get(model, model)
     if model not in FILL_MODELS:
         return {"ok": False, "error": "model: " + " | ".join(FILL_MODELS)}
-    args = ["--auto", model + (str(int(a["variant"])) if a.get("variant") else "")]
-    if a.get("shadow"):
-        args.append("--shadow")
-    args += app_args(a)
-    if a.get("photo_id"):
-        args += ["--id", str(int(a["photo_id"]))]
-    try:
-        r = _app(d, args, timeout=900)
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "error": "took more than 15 minutes (see work/last-run.log)"}
-    line = next((ln for ln in reversed(r.stdout.splitlines()) if ln.startswith("{")), None)
-    return json.loads(line) if line else {"ok": False, "error": (r.stdout + r.stderr)[-1500:]}
+    return _auto(model + (str(int(a["variant"])) if a.get("variant") else ""), a, ["--shadow"] if a.get("shadow") else [])
 
 
 REFLECTION_STRENGTH, REFLECTION_MAX = round(100 * mf.REFLECTION_STRENGTH), round(100 * mf.REFLECTION_MAX)  # in %
 
 
 def remove_reflections(a):
-    d = install_dir()
     strength = int(a["strength"]) if a.get("strength") is not None else REFLECTION_STRENGTH
     if not 0 <= strength <= REFLECTION_MAX:
         return {"ok": False, "error": f"strength: 0 to {REFLECTION_MAX} (%)"}
-    args = ["--auto", f"dai{strength}"] + app_args(a)
-    if a.get("photo_id"):
-        args += ["--id", str(int(a["photo_id"]))]
-    try:
-        r = _app(d, args, timeout=900)
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "error": "took more than 15 minutes (see work/last-run.log)"}
-    line = next((ln for ln in reversed(r.stdout.splitlines()) if ln.startswith("{")), None)
-    return json.loads(line) if line else {"ok": False, "error": (r.stdout + r.stderr)[-1500:]}
+    return _auto(f"dai{strength}", a)
 
 
 def project_info(a):
@@ -428,13 +443,10 @@ def project_info(a):
         if not r or not r.get("ok"):
             return {"ok": False, "error": f"{host.name} did not answer photo.inspect: " + str((r or {}).get("error"))}
         raw = (r["result"].get("source") or {}).get("path")
-        m = re.match(r"(.+)-AIRemove(?:-\d+)?$", Path(raw).stem)
-        if m:  # a result: its project lives next to the original
-            cands = [p for p in Path(raw).parent.glob(m.group(1) + ".*") if p.suffix.lower() != ".dng"
-                     and not p.name.endswith((".airemove", ".xmp"))]
-            raw = str(cands[0]) if cands else raw
     if not raw:
         return {"ok": False, "error": "give raw_path or photo_id"}
+    if names.original_stem(raw) and Path(raw).parent.is_dir():  # a result: its project lives next to the original
+        raw = str(names.original_of(raw, sorted(Path(raw).parent.iterdir())) or raw)
     proj = Path(raw).with_name(Path(raw).name + ".airemove")
     if not proj.exists():
         return {"ok": True, "raw": raw, "project": None, "message": "no AI Remove project for this photo yet"}
@@ -459,16 +471,18 @@ def uninstall(a):
     if WIN:
         _launch_installer(args, d)
         return {"ok": True, "message": "uninstaller started (a console window shows it)"}
-    r = subprocess.run(_bootstrap_cmd(args), capture_output=True, text=True, encoding="utf-8", errors="replace",
-                       timeout=600)
+    r = finished(_bootstrap_cmd(args), 600)
     return {"ok": r.returncode == 0, "output": (r.stdout + r.stderr)[-2000:]}
 
 
 def guide(a):
     topic = a.get("topic") or "all"
-    if topic == "all":
-        return "\n\n".join(f"## {k}\n{v}" for k, v in GUIDE.items())
-    return GUIDE.get(topic) or f"topics: {', '.join(GUIDE)}"
+    text = ("\n\n".join(f"## {k}\n{v}" for k, v in GUIDE.items()) if topic == "all" else
+            GUIDE.get(topic) or f"topics: {', '.join(GUIDE)}")
+    for mark, value in (("%ORIGINAL%", i18n._("Original")), ("%PORT%", system.LIGHTCRAFT.default_port),
+                        ("%PORT2%", system.CHROMAFORGE.default_port)):  # the button as the user's window has it
+        text = text.replace(mark, str(value))
+    return text
 
 
 OBJ = {"type": "object"}
@@ -616,7 +630,8 @@ def check_args(schema, a):
 def handle(msg):
     method, params = msg.get("method"), msg.get("params") or {}
     if method == "initialize":
-        return {"protocolVersion": params.get("protocolVersion") or PROTOCOL,
+        asked = params.get("protocolVersion")
+        return {"protocolVersion": asked if asked in PROTOCOLS else PROTOCOL,
                 "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
                 "serverInfo": {"name": "ai-remove", "title": "AI Remove for LightCraft and Chromaforge",
                                "version": system.VERSION},
@@ -651,6 +666,51 @@ def handle(msg):
     raise NotImplementedError(method)
 
 
+def answer(msg):
+    """The reply to a request."""
+    reply = {"jsonrpc": "2.0", "id": msg["id"]}
+    try:
+        return dict(reply, result=handle(msg))
+    except NotImplementedError as e:
+        return dict(reply, error={"code": -32601, "message": f"method not found: {e}"})
+    except Exception as e:
+        return dict(reply, error={"code": -32603, "message": f"{type(e).__name__}: {e}"})
+
+
+def serve(lines, send):
+    """Answers the requests in lines, one JSON message each, through send (one call at a time). A tool that takes long
+    runs beside the loop, one after the other (two removals would share the graphics card): ping and install_status
+    are answered meanwhile. Ends when the lines have, with every request answered."""
+    slow, turn = queue.Queue(), threading.Lock()
+
+    def reply(msg):
+        text = answer(msg)
+        with turn:
+            send(text)
+
+    def work():
+        for msg in iter(slow.get, None):
+            reply(msg)
+    worker = threading.Thread(target=work)
+    worker.start()
+    try:
+        for line in lines:
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(msg, dict) or "id" not in msg or msg.get("method") is None:
+                continue  # a notification or a response: nothing to answer
+            name = (msg.get("params") or {}).get("name") if msg["method"] == "tools/call" else None
+            if name is None or name in QUICK:
+                reply(msg)
+            else:
+                slow.put(msg)
+    finally:
+        slow.put(None)
+        worker.join()
+
+
 def main():
     # the install's settings (the programs chosen in its Settings window), also when this server runs from a clone or
     # an unpacked package
@@ -662,24 +722,11 @@ def main():
     except (AttributeError, ValueError):
         pass
     sys.stdout = sys.stderr  # anything printed by mistake must not corrupt the protocol stream
-    for line in sys.stdin:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            msg = json.loads(line)
-        except ValueError:
-            continue
-        if "id" not in msg or msg.get("method") is None:
-            continue  # a notification or a response: nothing to answer
-        try:
-            reply = {"jsonrpc": "2.0", "id": msg["id"], "result": handle(msg)}
-        except NotImplementedError as e:
-            reply = {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32601, "message": f"method not found: {e}"}}
-        except Exception as e:
-            reply = {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32603, "message": f"{type(e).__name__}: {e}"}}
+
+    def send(reply):
         out.write(json.dumps(reply, ensure_ascii=False) + "\n")
         out.flush()
+    serve(sys.stdin, send)
 
 
 if __name__ == "__main__":

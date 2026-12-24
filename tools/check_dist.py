@@ -28,15 +28,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from repo_check import WEIGHTS  # noqa: E402  the repository's list
 LAUNCHERS = {"windows": "Install on Windows.cmd", "macos": "Install on Mac.command", "linux": "Install on Linux.sh"}
 PACKAGES = {"windows": "windows.zip", "macos": "macos.zip", "linux": "linux.tar.gz", "all": "all-platforms.zip"}
-NEEDED = ["airemove/airemove.py", "airemove/ui.py", "airemove/engines.py", "airemove/blend.py", "airemove/tiles.py",
-          "airemove/rawdng.py", "airemove/project.py", "airemove/system.py", "airemove/i18n.py",
-          "airemove/model_files.py", "airemove/errors.py", "airemove/lc.py", "airemove/geometry.py",
-          "airemove/panel.py", "airemove/settings.py", "airemove/uitheme.py", "airemove/uimodels.py",
-          "airemove/uiwidgets.py", "airemove/progress.py",
-          "airemove/locales/it.json",
-          "installer/install.py", "installer/fetch_models.py", "installer/bootstrap.ps1", "installer/bootstrap.sh",
-          "mcp/airemove_mcp.py", "mcp/run_mcp.cmd", "mcp/run_mcp.sh", "README.md", "LICENSE.txt",
-          "THIRD-PARTY-NOTICES.md"]
+# every module of the app, the installer and the MCP server: one missing breaks the install that has it
+NEEDED = [p.relative_to(ROOT).as_posix() for d in ("airemove", "installer", "mcp") for p in sorted((ROOT / d).glob("*.py"))]
+NEEDED += ["airemove/locales/it.json", "installer/bootstrap.ps1", "installer/bootstrap.sh", "mcp/run_mcp.cmd",
+           "mcp/run_mcp.sh", "README.md", "LICENSE.txt", "THIRD-PARTY-NOTICES.md"]
 INSTALL_LEFTOVERS = {"venv", "models", "work", "python", "bin", "launcher", "dist", "__pycache__"}
 LEFTOVER_FILES = {"airemove.json", "install.log", "install-status.json", "install.lock", "run-installer.cmd",
                   "desktop.ini", "Thumbs.db"}

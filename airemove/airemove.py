@@ -65,6 +65,7 @@ import imagefile  # noqa: E402
 import model_files  # noqa: E402
 import engines  # noqa: E402
 import holder  # noqa: E402
+from names import PHOTO_EXTS, original_of, original_stem  # noqa: E402
 import blend  # noqa: E402
 import tiles  # noqa: E402
 import project  # noqa: E402
@@ -80,10 +81,6 @@ from geometry import (apply_t, feathered, grow, invert_t, match_orientation, rec
 
 SHORTCUT = "Cmd+Shift+X" if system.system() == "macos" else "Ctrl+Shift+X"
 MASK_PREFIXES = ("rimuovi", "remove")
-# raw files a photo opened on its own can be (what LightCraft reads; Bayer and X-Trans RAF work, linear DNGs fail later, clearly)
-RAW_EXTS = (".dng", ".cr2", ".cr3", ".crw", ".nef", ".nrw", ".arw", ".srf", ".sr2", ".raf", ".orf", ".rw2", ".rwl",
-            ".pef", ".srw", ".3fr", ".fff", ".iiq", ".erf", ".mef", ".mos", ".kdc", ".dcr", ".x3f", ".raw")
-PHOTO_EXTS = RAW_EXTS + imagefile.EXTS  # and ordinary pictures: JPEG, PNG, TIFF, WebP, HEIC, AVIF (imagefile.py)
 ALL_GROUPS = ["profile", "treatment", "whiteBalance", "light", "toneCurve", "color", "colorMixer", "colorGrading",
               "effects", "vignette", "grain", "detail", "optics", "geometry", "crop", "masks", "spots", "redEye",
               "lensBlur", "calibration"]
@@ -412,20 +409,6 @@ def in_words(e):
     return _("Something went wrong: {error}\nThe details are in {log}", error=f"{type(e).__name__}: {e}", log=LOG_FILE)
 
 
-def original_of(result, paths):
-    """Of paths, the original of a result (<stem>-AIRemove[-N].<ext>), or None: the photo of that stem — of several, the
-    one whose own result it is: a picture's has its extension, a RAW's is a .dng (IMG_9.heic, .jpg and .png side by
-    side, a RAW with its JPEG)."""
-    result = Path(result)
-    m = re.match(r"(.+)-AIRemove(?:-\d+)?$", result.stem)
-    if not m:
-        return None
-    exts = imagefile.EXTS if imagefile.format_of(result) else RAW_EXTS
-    found = [p for p in paths if Path(p).stem == m.group(1) and Path(p).suffix.lower() in exts]
-    own = [p for p in found if Path(p).suffix.lower() == result.suffix.lower()]
-    return (own or found or [None])[0]
-
-
 # ------------------------------------------------------------------------------------------------ main steps
 def find_photo(lc, args):
     pid = args.id
@@ -451,8 +434,7 @@ def find_photo(lc, args):
         raise Fail(_("{app} passed a TIFF/PSD copy: for AI Remove use\nPhoto > Edit In > \"Open Original in Other "
                      "Editor (RAW, no copy)\".\n(The copy {file} can be deleted from the library.)", app=lc.name,
                      file=Path(raw_arg).name))
-    m = re.match(r"(.+)-AIRemove(?:-\d+)?$", src.stem)
-    if m and (src.suffix.lower() == ".dng" or imagefile.format_of(src)):
+    if original_stem(src) and (src.suffix.lower() == ".dng" or imagefile.format_of(src)):
         # launched on a result: work on its original (the project lives there)
         stack = {}
         for i in ((info.get("stack") or {}).get("photos") or []):
@@ -462,7 +444,7 @@ def find_photo(lc, args):
         found = stack.get(original_of(src, stack))
         if found is None:
             raise Fail(_("{file} is an AI Remove result but its stack has no original ({stem}): open AI Remove "
-                         "on the original photo.", file=src.name, stem=m.group(1)))
+                         "on the original photo.", file=src.name, stem=original_stem(src)))
         log(f"{src.name} is an AI Remove result: opening its original {found[1].get('file_name')}")
         pid, info = found
     src = Path((info.get("source") or {}).get("path", ""))
@@ -789,13 +771,13 @@ def standalone_info(path):
     path = Path(path)
     if not path.is_file():
         raise Fail(_("{file} does not exist.", file=str(path)))
-    m = re.match(r"(.+)-AIRemove(?:-\d+)?$", path.stem)
+    stem = original_stem(path)
     picture = imagefile.format_of(path) is not None
-    if m and (path.suffix.lower() == ".dng" or picture):
+    if stem and (path.suffix.lower() == ".dng" or picture):
         orig = original_of(path, [p for p in sorted(path.parent.iterdir()) if p.is_file()])
         if orig is None:
             raise Fail(_("{file} is an AI Remove result, but its original ({stem}) is not next to it: open the "
-                         "original photo.", file=path.name, stem=m.group(1)))
+                         "original photo.", file=path.name, stem=stem))
         log(f"{path.name} is an AI Remove result: opening its original {orig.name}")
         path = orig
     if path.suffix.lower() not in PHOTO_EXTS:

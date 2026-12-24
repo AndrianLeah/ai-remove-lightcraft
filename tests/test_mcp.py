@@ -1,8 +1,15 @@
 """The MCP server's checks before it starts the installer: the values a client sends, and how they reach the .cmd
 that Explorer runs on Windows. Nothing here starts an installer."""
+import json
+import subprocess
+import sys
+import threading
+import time
+
 import pytest
 
 import airemove_mcp as M
+import system
 
 
 def test_token_file_in_a_folder_not_made_yet(tmp_path):
@@ -94,3 +101,105 @@ def test_no_second_installer_and_no_token_left(tmp_path, monkeypatch):
         alive.kill()
         alive.wait()
     assert os.path.exists(tmp_path / "install.lock")
+
+
+# ------------------------------------------------------------------------------------------------ answering
+def call(i, name, **arguments):
+    return {"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+
+
+def served(monkeypatch, messages, **tools):
+    """The replies to messages, in the order they came, with these tools' work replaced."""
+    monkeypatch.setattr(M, "TOOLS", [(n, d, s, tools.get(n, f), ro) for n, d, s, f, ro in M.TOOLS])
+    replies = []
+    M.serve((json.dumps(m) for m in messages), replies.append)
+    return replies
+
+
+def test_a_long_removal_holds_no_other_answer(monkeypatch):
+    """A removal takes minutes: ping and install_status waited for it, and a client gave the server up."""
+    others = threading.Event()
+
+    def removal(a):
+        assert others.wait(10), "nothing else was answered meanwhile"
+        return {"ok": True}
+
+    def status(a):
+        others.set()
+        return {"status": "running"}
+
+    replies = served(monkeypatch, [call(1, "remove_with_masks"), {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+                                   call(3, "install_status")], remove_with_masks=removal, install_status=status)
+    assert [r["id"] for r in replies] == [2, 3, 1] and not any(r["result"].get("isError") for r in replies)
+
+
+def test_two_removals_take_turns(monkeypatch):
+    busy = []
+
+    def removal(a):
+        busy.append(1)
+        time.sleep(0.05)
+        assert len(busy) == 1
+        busy.pop()
+        return {"ok": True}
+
+    replies = served(monkeypatch, [call(i, "remove_with_masks") for i in range(3)], remove_with_masks=removal)
+    assert [r["id"] for r in replies] == [0, 1, 2] and not any(r["result"]["isError"] for r in replies)
+
+
+def test_what_cannot_be_answered_stops_nothing(monkeypatch):
+    replies = served(monkeypatch, [{"id": 1, "method": "no/such"}, {"method": "notifications/initialized"},
+                                   call(2, "no_such_tool"), {"id": 3, "method": "ping"}, [1], "text"])
+    assert {r["id"]: "error" in r for r in replies} == {1: True, 2: True, 3: False}
+
+
+@pytest.mark.parametrize("asked, spoken", [("2025-06-18", "2025-06-18"), ("2024-11-05", "2024-11-05"),
+                                           ("1999-01-01", M.PROTOCOL), (None, M.PROTOCOL)])
+def test_only_a_protocol_it_speaks_is_agreed(asked, spoken):
+    r = M.handle({"method": "initialize", "params": {"protocolVersion": asked}})
+    assert r["protocolVersion"] == spoken
+
+
+# ------------------------------------------------------------------------------------------------ the app's runs
+def test_a_run_that_takes_too_long_ends_with_all_it_started(tmp_path):
+    """On Windows the venv's python.exe starts the real one: ending it alone left that running, and the server
+    waited for its output for ever."""
+    beat = tmp_path / "beat"
+    child = f"import time\nwhile True: open({str(beat)!r}, 'a').write('.'); time.sleep(0.05)"
+    parent = f"import subprocess, sys; subprocess.run([sys.executable, '-c', {child!r}])"
+    t0 = time.time()
+    with pytest.raises(subprocess.TimeoutExpired):
+        M.finished([sys.executable, "-c", parent], 2)
+    assert time.time() - t0 < 12 and beat.exists()
+    time.sleep(0.3)
+    size = beat.stat().st_size
+    time.sleep(0.5)
+    assert beat.stat().st_size == size
+
+
+def test_a_run_does_not_read_the_protocol(tmp_path):
+    r = M.finished([sys.executable, "-c", "import sys; print(repr(sys.stdin.read())); sys.exit(3)"], 30)
+    assert (r.returncode, r.stdout.strip()) == (3, "''")
+
+
+# ------------------------------------------------------------------------------------------------ a photo's project
+def test_the_project_of_a_result_is_its_originals(tmp_path):
+    import zipfile
+    for name in ("IMG [9].CR3", "IMG [9].jpg", "IMG [9]-AIRemove.jpg"):
+        (tmp_path / name).write_bytes(b"x")
+    for name, label in (("IMG [9].CR3", "the RAW's"), ("IMG [9].jpg", "the picture's")):
+        with zipfile.ZipFile(tmp_path / f"{name}.airemove", "w") as z:
+            z.writestr("project.json", json.dumps({"removals": [{"id": 1, "chosen": 0, "variants": [{"label": label}]}]}))
+    r = M.project_info({"raw_path": str(tmp_path / "IMG [9]-AIRemove.jpg")})
+    assert r["removals"][0]["chosen"] == "the picture's"
+
+
+# ------------------------------------------------------------------------------------------------ the guide
+def test_the_guide_names_the_buttons_as_the_window_does(monkeypatch):
+    import i18n
+    for name in ("_lang", "_catalog"):  # put back at the end
+        monkeypatch.setattr(i18n, name, getattr(i18n, name))
+    for lang, button in (("en", "Original"), ("it", "Originale")):
+        i18n.set_language(lang)
+        assert f'hold "{button}"' in M.guide({"topic": "use"})
+    assert f"port is {system.LIGHTCRAFT.default_port} " in M.guide({"topic": "troubleshoot"})
