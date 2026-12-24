@@ -94,8 +94,9 @@ piccola anteprima, che mostrerebbe ancora ciò che hai rimosso.
 - **Il JPEG** si salva con le stesse impostazioni di compressione dell'originale: fuori dalla rimozione i pixel si
   spostano di un livello o due, in modo invisibile.
 - **PNG, TIFF e WebP senza perdita** si salvano senza perdita; i TIFF a 16 bit restano a 16 bit.
-- **L'HEIC** perde la mappa di profondità e le altre immagini aggiuntive.
-- Un PNG a colori a 16 bit, un'immagine CMYK o animata non si apre (il messaggio dice cosa fare).
+- **L'HEIC** perde la mappa di profondità e le altre immagini aggiuntive; un JPEG la mappa HDR, un TIFF le altre
+  pagine. Al salvataggio te lo dice.
+- Un PNG a colori a 16 bit, un'immagine CMYK, animata o oltre i 400 megapixel non si apre (il messaggio dice cosa fare).
 
 ## Il pannello
 
@@ -382,13 +383,14 @@ istruzioni in [AGENTS.md](AGENTS.md).
 
 ## Aggiornare e disinstallare
 
-- **Aggiornare**: rilancia l'installer della nuova versione. Tiene ciò che c'è già e non riscarica i modelli.
+- **Aggiornare**: chiudi AI Remove e rilancia l'installer della nuova versione. Tiene ciò che c'è già e non riscarica i modelli.
 - **Disinstallare**:
   - Windows: *Impostazioni > App > AI Remove for LightCraft and Chromaforge*;
   - Mac: `Uninstall AI Remove.command` nella cartella `AIRemove`;
   - Linux: `uninstall.sh` nella cartella `AIRemove`.
 
-  La disinstallazione toglie il programma, i modelli e le impostazioni aggiunte a LightCraft e Chromaforge. Le foto, i
+  Chiudi prima AI Remove. La disinstallazione toglie il programma, i modelli e le impostazioni aggiunte a LightCraft e
+  Chromaforge: tornano l'editor esterno e la scorciatoia che avevi prima. Le foto, i
   DNG creati, i progetti `.airemove` e i tuoi file nella sua cartella restano.
 
 ## Problemi frequenti

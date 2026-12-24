@@ -95,8 +95,9 @@ embedded preview, which would still show what was removed.
 - **JPEG** is saved with the original's own compression settings: pixels outside the removal move by a level or two,
   invisibly.
 - **PNG, TIFF and lossless WebP** are saved losslessly; 16-bit TIFFs stay 16-bit.
-- **HEIC** loses its depth map and other extra images.
-- A 16-bit colour PNG, a CMYK picture or an animated one does not open (the message says what to do).
+- **HEIC** loses its depth map and other extra images; a JPEG its HDR gain map, a TIFF its other pages. Saving says so.
+- A 16-bit colour PNG, a CMYK picture, an animated one or one over 400 megapixels does not open (the message says what
+  to do).
 
 ## The panel
 
@@ -455,7 +456,8 @@ LightCraft and Chromaforge do it. To add a language:
 | **macOS** | `Uninstall AI Remove.command` in `~/AIRemove` |
 | **Linux** | `uninstall.sh` in `~/AIRemove` |
 
-Uninstalling removes the app, its models and the settings it added to LightCraft and Chromaforge. Your photos, the
+Uninstalling removes the app, its models and the settings it added to LightCraft and Chromaforge: the external editor
+and shortcut you had there before come back. Close AI Remove first, as before an update. Your photos, the
 DNGs it made, the `.airemove` projects and any files of your own in its folder stay.
 
 ## Privacy and security
