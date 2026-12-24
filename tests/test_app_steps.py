@@ -126,3 +126,16 @@ def test_a_picture_left_by_an_earlier_panel_is_taken_away_at_once(pan):
     pan.lc = Overlay(THEIRS)
     pan.clear_leftover()
     assert pan.lc.image == THEIRS
+
+
+def test_a_split_that_cannot_be_taken_back_is_in_the_log(monkeypatch):
+    """The app refuses a part's mask, then to cancel what was begun: the photo keeps half of it, and the log says so."""
+    said = []
+    monkeypatch.setattr(A, "log", lambda *a: said.append(" ".join(map(str, a))))
+    monkeypatch.setattr(A, "seg_of", lambda part: {})
+    no = {"mask.add": "no room", "develop.cancelInteraction": "nothing to cancel"}
+    lc = types.SimpleNamespace(name="LightCraft", run=lambda steps: [
+        {"ok": s["command"] not in no, "error": no.get(s["command"]), "result": {}} for s in steps])
+    with pytest.raises(A.Fail, match="no room"):
+        A.split_into_masks(lc, 1, {"id": 7, "name": "Remove"}, [None, None])
+    assert any("develop.cancelInteraction" in line and "nothing to cancel" in line for line in said)

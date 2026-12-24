@@ -231,7 +231,7 @@ def split_into_masks(lc, pid, mask, parts):
         check(lc.run(steps + [{"command": "mask.delete", "params": {"id": mask["id"]}},
                               {"command": "mask.select", "params": {"id": ids[0]}}]))
     except BaseException:
-        lc.run([{"command": "develop.cancelInteraction", "params": {}}])
+        refused(lc, [{"command": "develop.cancelInteraction", "params": {}}])
         raise
     check(lc.run([{"command": "develop.endInteraction", "params": {}}]))
     log(f"{name}: split into {len(parts)} masks in {lc.name} ({', '.join(map(str, ids))})")
