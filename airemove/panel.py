@@ -416,7 +416,7 @@ class Panel(JobProgress):
                       self.list_box, self.bottom)
         self.model_var.trace_add("write", lambda *a: self.on_model_change())  # also when set by code
         self.mask_var.trace_add("write", lambda *a: self.selection_changed())  # another selection: its own variants
-        self.set_mode("remove")
+        self.set_mode(getattr(self.args, "tab", None) or "remove")
 
     @staticmethod
     def set_options(menu, var, options, keep=True):
@@ -757,7 +757,7 @@ class Panel(JobProgress):
                     c.settimeout(2)
                     msg = json.loads(c.makefile(encoding="utf-8").readline() or "{}")
                     if msg.get("token") == self.link_token and msg.get("do") == "show":
-                        self.events.put(("show", None))
+                        self.events.put(("show", msg.get("tab")))
                         c.sendall(b"ok\n")
                 except (OSError, ValueError):
                     pass
@@ -833,7 +833,7 @@ class Panel(JobProgress):
             elif kind == "window":
                 self.open_window(*data)
             elif kind == "show":
-                self.come_forward()
+                self.come_forward(data)
             elif kind == "overlay_problem":
                 self.overlay_problem = data
             elif kind == "done":
@@ -1520,9 +1520,11 @@ class Panel(JobProgress):
             self.scroller.pack(fill="both", expand=True)
             self.fold_btn.configure(icon="minus")
 
-    def come_forward(self):
+    def come_forward(self, tab=None):
         """Ctrl+Shift+X in the app while this panel is open (listen): the full window if it is open, else the panel,
-        unfolded, in front."""
+        unfolded, in front. tab: the one to show, from an entry of the app's menu; else the one it is on."""
+        if tab in ui.TABS:
+            (self.set_mode if self.window is None else self.window.set_tab)(tab)
         if self.window is not None:
             w = self.window.root
             w.deiconify()

@@ -64,7 +64,9 @@ Setup of the server: `mcp/README.md`.
   Windows that opens the panel beside the app's window (`airemove/panel.py`: the mask selected in the app is the
   selection; "Full window" opens the window); on macOS and Linux, and with "Ctrl+Shift+X opens the panel" unticked in
   the window's language menu, the window. Or open "AI Remove" from the Start menu / Applications / app menu; it
-  works on the app's active photo (both open: LightCraft's, unless `--app chromaforge`).
+  works on the app's active photo (both open: LightCraft's, unless `--app chromaforge`). Chromaforge from 26.48.1 on
+  also has *Photo > Edit In > AI Remove* with "Remove…" and "Remove reflections…" (`--tab remove|fill|reflect` opens
+  on that tab); after an update of Chromaforge from an older one, run `configure_lightcraft` for it again.
 - **Which app:** AI Remove asks each app that answers which photo it has selected and works in that one;
   `--app lightcraft|chromaforge` picks one (the MCP tools take `app`). LightCraft's control port is 7980
   (`LIGHTCRAFT_CONTROL_PORT`), Chromaforge's 7981 (`CHROMAFORGE_CONTROL_PORT`; `LIGHTCRAFT_CLASSIC_CONTROL_PORT` for

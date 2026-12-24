@@ -849,15 +849,16 @@ def panel_link(host):
     return ROOT / "work" / f"panel-{host.key}.json"
 
 
-def show_panel(host):
-    """The panel already open next to that app, asked to come forward: True when it said yes (this launch then ends,
-    and the models stay loaded once), else False (none open, or one that went away without removing its file)."""
+def show_panel(host, tab=None):
+    """The panel already open next to that app, asked to come forward, on that tab if one is given: True when it said
+    yes (this launch then ends, and the models stay loaded once), else False (none open, or one that went away without
+    removing its file)."""
     try:
         d = json.loads(panel_link(host).read_text(encoding="utf-8"))
         # a panel that is open accepts at once; a refused port takes Windows 2 s to say so (a panel that went away)
         with socket.create_connection(("127.0.0.1", int(d["port"])), timeout=0.5) as c:
             c.settimeout(2)
-            c.sendall((json.dumps({"token": d["token"], "do": "show"}) + "\n").encode())
+            c.sendall((json.dumps({"token": d["token"], "do": "show", "tab": tab}) + "\n").encode())
             return c.makefile(encoding="utf-8").readline().strip() == "ok"
     except (OSError, ValueError, KeyError, TypeError):
         return False
@@ -1553,6 +1554,9 @@ def main():
                     help="the panel next to the app's window, on its active photo and its masks (what the app's "
                          f"{SHORTCUT} opens, unless turned off in the window's menu); one per app: a second one "
                          "brings the open one forward")
+    ap.add_argument("--tab", choices=["remove", "fill", "reflect"],
+                    help="the tab the panel or the window opens on (what the entries in Chromaforge's Photo > Edit In "
+                         "menu give; default: the panel's Remove, the window's last one)")
     args = ap.parse_args()
     args.raw = args.files[0] if args.files else None
     if args.check:
@@ -1569,7 +1573,7 @@ def main():
         host = shortcut_panel_host(args)
     if host is not None:
         args.app = host.key
-        if show_panel(host):
+        if show_panel(host, args.tab):
             log(f"a new launch from {host.name}: the panel open next to it comes forward")
             return 0
     LOG_FILE.write_text("", encoding="utf-8")

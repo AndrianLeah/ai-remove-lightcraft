@@ -133,6 +133,8 @@ maschere dell'app toglie oggetti, riempie e toglie riflessi, senza uscire dall'a
 - **Finestra intera** apre la finestra di AI Remove sulla stessa foto. Ha le stesse rimozioni e varianti, e i modelli
   sono già caricati. Serve per quello che il pannello non fa: i clic con SAM 3, il pennello, la descrizione, *Includi
   l'ombra*, *Dividi in parti*. **Torna al pannello** riporta indietro quello che hai fatto lì.
+- **Anche dal menu di Chromaforge.** Dalla versione 26.48.1, *Foto > Modifica in > AI Remove* ha **Rimuovi…** e
+  **Rimuovi riflessi…**: aprono il pannello (o la finestra) su quella scheda, o ci portano quello già aperto.
 - **Preferisci la finestra?** Nella finestra, il pulsante della lingua in alto a destra (`IT ▾`) ha *Ctrl+Shift+X in
   LightCraft apre il pannello*: togli la spunta. Su macOS e Linux è già senza spunta. Se la metti, il pannello si apre
   come una finestra normale accanto all'app.
@@ -225,7 +227,9 @@ L'installer:
 4. scarica Python e PyTorch nella cartella `AIRemove` della tua home;
 5. crea il programma "AI Remove" con la sua icona (menu Start, Applicazioni o menu delle app);
 6. configura ogni app scelta: ne attiva il canale di controllo, imposta AI Remove come editor esterno e assegna la
-   scorciatoia.
+   scorciatoia. Chromaforge dalla 26.48.1 riceve anche le voci di AI Remove in *Foto > Modifica in*, accanto alle
+   tue. Se più avanti aggiorni Chromaforge da una versione più vecchia, premi **Configura di nuovo** nelle
+   [Impostazioni](#impostazioni).
 
 Ci vogliono da 10 minuti a un'ora, quasi tutto per i download.
 
@@ -338,10 +342,10 @@ AI Remove, l'installer (un aggiornamento la mantiene) e il server MCP.
   Chromaforge prenderebbe la porta di LightCraft (vedi [LightCraft e Chromaforge](#lightcraft-e-chromaforge)).
 - **L'editor esterno e Ctrl/Cmd+Shift+X:** AI Remove, un altro programma o nessuno. **Configura di nuovo** fa per
   quell'app la stessa configurazione dell'installer: la variabile della porta di controllo, AI Remove come editor
-  esterno, la scorciatoia. Un'app che non lascia cambiare il suo editor esterno a un altro programma mentre è aperta
-  (LightCraft da [storytold/lightcraft#2638](https://github.com/storytold/lightcraft/pull/2638) in poi) lo riceve nel
-  suo file delle impostazioni quando la chiudi e premi di nuovo il pulsante. Se la variabile della porta era nuova,
-  riavvia l'app.
+  esterno, la scorciatoia e le voci del menu *Modifica in* di Chromaforge. Un'app che non lascia cambiare il suo
+  editor esterno a un altro programma mentre è aperta (LightCraft da
+  [storytold/lightcraft#2638](https://github.com/storytold/lightcraft/pull/2638) in poi) lo riceve nel suo file delle
+  impostazioni quando la chiudi e premi di nuovo il pulsante. Se la variabile della porta era nuova, riavvia l'app.
 - **I modelli:** la cartella dei modelli dell'installazione (spostala su un altro disco, poi sceglila qui: da allora
   l'installer scarica lì) e, per ogni modello, una tua cartella che lo contiene, come in
   [Modelli che hai già](#modelli-che-hai-già). *Cartella dei modelli* riprende il modello da quella
@@ -390,8 +394,8 @@ istruzioni in [AGENTS.md](AGENTS.md).
   - Linux: `uninstall.sh` nella cartella `AIRemove`.
 
   Chiudi prima AI Remove. La disinstallazione toglie il programma, i modelli e le impostazioni aggiunte a LightCraft e
-  Chromaforge: tornano l'editor esterno e la scorciatoia che avevi prima. Le foto, i
-  DNG creati, i progetti `.airemove` e i tuoi file nella sua cartella restano.
+  Chromaforge: tornano l'editor esterno e la scorciatoia che avevi prima, e le voci di AI Remove spariscono dal menu
+  di Chromaforge. Le foto, i DNG creati, i progetti `.airemove` e i tuoi file nella sua cartella restano.
 
 ## Problemi frequenti
 

@@ -1,5 +1,5 @@
-"""LightCraft and Chromaforge: their control channel, AI Remove as their external editor, the shortcut. The Settings
-window uses it too."""
+"""LightCraft and Chromaforge: their control channel, AI Remove as their external editor, the shortcut, its entries in
+Chromaforge's Edit In menu. The Settings window uses it too."""
 import json
 import os
 import re
@@ -10,11 +10,13 @@ from pathlib import Path
 import system
 from i18n import _, _n
 from console import Stop, out, output, para
-from folder import KEPT
+from folder import KEPT, launcher_exe
 
 SHORTCUT = "Cmd+Shift+X"  # LightCraft's notation: Cmd = Ctrl on Windows and Linux
 APP_KEY = "Cmd+Shift+X" if system.system() == "macos" else "Ctrl+Shift+X"  # the same, as the user presses it
 EDIT_COMMAND = "photo.openOriginalInExternal"
+MENU_NAME = "AI Remove"  # its submenu in Chromaforge's Photo > Edit In
+MENU_SINCE = (26, 48, 1)  # the first Chromaforge whose Edit In entries have items of their own
 MAC_AGENT = "com.airemove.lightcraft-control"
 
 
@@ -172,20 +174,45 @@ def put_back(safe, p):
     safe.unlink()
 
 
-def edit_ui_json(editor, remove=None, host=system.LIGHTCRAFT, shortcut="", seen=lambda settings: None):
-    """Set the external editor and its shortcut in the app's ui.json — only while the app is closed (it rewrites the
-    file when it quits). seen: given the settings before the change. remove: a test of the current editor (is_ours);
-    only when it says yes the editor, and our shortcut, become the given ones ("": none). A copy stays next to the file
-    while it is written: a write cut short is put back, at once or the next time. Returns whether it was changed."""
-    p = ui_json(host)
-    data = {}
-    safe = p.with_name("ui.json.airemove-safe")
+def safe_copy(p):
+    return p.with_name(p.name + ".airemove-safe")
+
+
+def mend(p):
+    """The app's settings file p back from its copy, when a write by write_safely was cut short (a power cut)."""
+    safe = safe_copy(p)
     if safe.exists():
         try:
             json.loads(p.read_text(encoding="utf-8-sig"))
             safe.unlink()
         except (OSError, ValueError):
             put_back(safe, p)
+
+
+def write_safely(p, text):
+    """write_in_place, with a copy next to the file meanwhile: a write cut short is put back, at once or the next time
+    (mend)."""
+    safe, had = safe_copy(p), p.exists()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if had:
+        shutil.copyfile(p, safe)
+    try:
+        write_in_place(p, text)
+    except BaseException:
+        if had:
+            put_back(safe, p)
+        raise
+    safe.unlink(missing_ok=True)
+
+
+def edit_ui_json(editor, remove=None, host=system.LIGHTCRAFT, shortcut="", seen=lambda settings: None):
+    """Set the external editor and its shortcut in the app's ui.json — only while the app is closed (it rewrites the
+    file when it quits). seen: given the settings before the change. remove: a test of the current editor (is_ours);
+    only when it says yes the editor, and our shortcut, become the given ones ("": none). Returns whether it was
+    changed."""
+    p = ui_json(host)
+    data = {}
+    mend(p)
     if p.exists():
         raw = p.read_text(encoding="utf-8-sig")
         data = json.loads(raw) if raw.strip() else {}
@@ -209,18 +236,82 @@ def edit_ui_json(editor, remove=None, host=system.LIGHTCRAFT, shortcut="", seen=
     else:
         st["externalEditor"] = editor
         km[EDIT_COMMAND] = SHORTCUT
-    p.parent.mkdir(parents=True, exist_ok=True)
-    had = p.exists()
-    if had:
-        shutil.copyfile(p, safe)
-    try:
-        write_in_place(p, json.dumps(data, indent=2, ensure_ascii=False))
-    except BaseException:
-        if had:
-            put_back(safe, p)
-        raise
-    safe.unlink(missing_ok=True)
+    write_safely(p, json.dumps(data, indent=2, ensure_ascii=False))
     return True
+
+
+def app_version(host):
+    """The app's version as its command line says it, (26, 48, 1); () when there is none to ask."""
+    cli = host.cli()
+    return system.version_tuple(output(cli + ["--version"])) if cli else ()
+
+
+def menu_entry(d, editor, host):
+    """AI Remove in the app's Photo > Edit In menu, one item for each thing it is opened for: the photo's own file (a
+    RAW included) handed over as with the shortcut, the program started with the item's arguments."""
+    # on a Mac the program itself: AI Remove.app takes files, not arguments
+    program = str(launcher_exe(d)) if system.system() == "macos" else editor
+    return {"name": MENU_NAME, "app": program, "args": ["--app", host.key], "mode": "sourceFile", "menu": "actions",
+            "actions": [{"label": _("Remove…"), "args": ["--tab", "remove"]},
+                        {"label": _("Remove reflections…"), "args": ["--tab", "reflect"]}]}
+
+
+def menu_presets(host):
+    """(file, entries) of the app's Edit In menu, the user's own and ours: its editors.json."""
+    p = ui_json(host).with_name("editors.json")
+    mend(p)
+    had = json.loads(p.read_text(encoding="utf-8-sig")) if p.exists() else []
+    if not isinstance(had, list) or not all(isinstance(x, dict) for x in had):
+        raise ValueError(f"{p.name} does not hold a list of entries")
+    return p, had
+
+
+def add_menu(d, cfg, editor, host):
+    """AI Remove's entries in Chromaforge's Edit In menu, next to the user's own; also while it is open (it reads the
+    file when the menu first needs it). Not for a version from before MENU_SINCE: it refuses the whole file, the
+    user's own entries with it, for a word it does not know. What goes wrong here is said, and stops nothing."""
+    if host is not system.CHROMAFORGE or app_version(host) < MENU_SINCE:
+        return
+    ours = menu_entry(d, editor, host)
+    try:
+        p, had = menu_presets(host)
+        at = next((n for n, x in enumerate(had) if x.get("name") == MENU_NAME), len(had))
+        if at < len(had) and not is_ours(had[at].get("app"), d, cfg):
+            out.write("  " + _("{app}: the {name} entry in its Edit In menu is not this installation's, left as it is",
+                               app=host.name, name=MENU_NAME))
+            return
+        now = had[:at] + [ours] + had[at + 1:]
+        if now != had:
+            write_safely(p, json.dumps(now, indent=2, ensure_ascii=False))
+    except (OSError, ValueError) as e:
+        out.write("  ! " + _("{app}: no entries added to its Edit In menu, editors.json could not be changed ({error})",
+                             app=host.name, error=e))
+        return
+    msg = _("Photo > Edit In > {name}: {items}", name=MENU_NAME, items=" · ".join(a["label"] for a in ours["actions"]))
+    if lc_running(host):
+        port = int(cfg.get(host.cfg_key("port")) or host.default_port)
+        r = lc_request(port, "engine.execute", {"command": "editIn.presets", "params": {}}, host=host)
+        if MENU_NAME not in [x.get("name") for x in ((r or {}).get("result") or {}).get("user") or []]:
+            msg += " " + _("(from its next start)")  # it had read its entries before ours were there
+    out.write("  " + msg)
+
+
+def remove_menu(d, cfg, host):
+    """Undo add_menu: in the app when it is open (it would write its own list again), else in its file."""
+    if host is not system.CHROMAFORGE:
+        return
+    mine = lambda x: x.get("name") == MENU_NAME and is_ours(x.get("app"), d, cfg)  # noqa: E731
+    try:
+        if not any(mine(x) for x in menu_presets(host)[1]):
+            return
+        port = int(cfg.get(host.cfg_key("port")) or host.default_port)
+        lc_request(port, "engine.execute", {"command": "editIn.deletePreset", "params": {"name": MENU_NAME}}, host=host)
+        p, had = menu_presets(host)
+        if any(mine(x) for x in had):
+            write_safely(p, json.dumps([x for x in had if not mine(x)], indent=2, ensure_ascii=False))
+        out.write("  " + _("{app}: AI Remove's entries removed from its Edit In menu", app=host.name))
+    except (OSError, ValueError) as e:
+        out.write("  ! " + _("{app}: its Edit In menu not changed: {error}", app=host.name, error=e))
 
 
 def default_apps(cfg):
@@ -309,6 +400,7 @@ def configure_lightcraft(d, cfg, editor, yes=False, host=system.LIGHTCRAFT):
         return "first_run", _("{app} has never been opened: open it once, close it, then run the configuration again "
                               "(install --configure-lightcraft, or the MCP tool configure_lightcraft) for its external "
                               "editor and shortcut", app=host.name)
+    add_menu(d, cfg, editor, host)
     if lc_request(port, "engine.execute", {"command": "library.state", "params": {}}, host=host):
         now = lc_request(port, "ui.set", {}, host=host)  # no change: replies with the app's current settings
         if now and now.get("ok"):
@@ -365,7 +457,8 @@ def configure_apps(d, cfg, editor, apps, yes=False):
 def unhook(d, cfg, host=system.LIGHTCRAFT, yes=False):
     """The app's external editor and shortcut, when they are this install's: what the user had before them is put back
     (editor_before; else none), live, else in its ui.json once the app is closed (LightCraft refuses the editor live:
-    see configure_lightcraft)."""
+    see configure_lightcraft). AI Remove's entries in its menu too."""
+    remove_menu(d, cfg, host)
     before = cfg.get(host.cfg_key("editor_before")) or {}
     editor, shortcut = before.get("editor") or "", before.get("shortcut") or ""
     gone = (_("{app}: its earlier external editor is back: {editor}", app=host.name, editor=editor) if editor else
