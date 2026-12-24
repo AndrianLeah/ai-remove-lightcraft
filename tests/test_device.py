@@ -123,7 +123,6 @@ def test_a_model_that_needs_the_card_is_refused_without_it(torch, monkeypatch):
 def window(monkeypatch, torch):
     """refresh_models of the window, without the window: `start()` as it opens, `answer()` once PyTorch has answered."""
     pytest.importorskip("tkinter")
-    import rig
     import ui
     monkeypatch.setattr(engines, "installed", lambda m: True)
     w = types.SimpleNamespace(drawn=threading.Event(), chosen="", posted=[])
@@ -196,3 +195,119 @@ def test_a_model_picked_meanwhile_stays(window, torch):
     window.set_tab("remove", "lama")
     window.answer()
     assert window.model_key() == "lama"
+
+
+# ------------------------------------------------------------------------------------------------- the panel's menu
+class Widget:
+    """Any widget: `packed` says whether it is shown, `models` what a menu was given."""
+    packed, models = False, ()
+
+    def pack(self, **k):
+        self.packed = True
+
+    def pack_forget(self):
+        self.packed = False
+
+    def winfo_manager(self):
+        return "pack" if self.packed else ""
+
+    def set_models(self, meta, models):
+        self.models = models
+
+    def configure(self, *a, **k):
+        pass
+
+    show = configure
+
+
+@pytest.fixture
+def panel(monkeypatch, torch):
+    """The panel's menu, without the panel: `start()` as it opens, `answer()` once PyTorch has answered."""
+    pytest.importorskip("tkinter")
+    import rig
+    from panel import Panel
+    monkeypatch.setattr(engines, "installed", lambda m: True)
+    p = rig.make_panel(monkeypatch)
+    p.tab_btns, p.tabs, p.chosen = {}, Widget(), ""  # the tabs: buttons, or one widget in the new look
+    p.picker, p.model_line, p.info_lbl = Widget(), Widget(), Widget()
+    for name in ("refresh_masks", "sync_cur", "apply_prompt_mode", "show_model_info", "update_buttons"):
+        setattr(p, name, lambda: None)
+
+    def choose(label):
+        p.chosen = label
+        p.on_model_change()
+
+    p.model_var = types.SimpleNamespace(get=lambda: p.chosen, set=choose)
+
+    def start():
+        last = A.setting("model_remove", "rorem")
+        p.set_mode("remove")
+        p.first = p.model_key()
+        p.said = engines.likely_device(), A.setting("model_remove", "rorem"), last
+
+    def answer():
+        before = set(threading.enumerate())
+        Panel.ask_device(p, *p.said)
+        [t.join(5) for t in set(threading.enumerate()) - before]
+        told = rig.events(p)
+        for kind, data in told:
+            assert kind == "device"
+            p.on_device(*data)
+        return len(told)
+
+    p.start, p.answer = start, answer
+    return p
+
+
+@pytest.mark.parametrize("dev", ["cuda", "cpu"])
+def test_the_panel_opens_before_pytorch(panel, torch, dev):
+    written({"device": dev})
+    torch.sees = dev
+    panel.start()
+    menu = panel.picker.models
+    assert ("flux" in menu) == (dev == "cuda") and "rorem" in menu and torch.asked == 0
+    assert panel.answer() == 0 and torch.asked == 1 and panel.picker.models is menu  # right: nothing changes
+
+
+@pytest.mark.parametrize("text", [None, "{}", '{"device": "RX 7800 XT"}', '{"device": "cu'])
+def test_the_panel_asks_pytorch_first_when_nothing_useful_is_recorded(panel, torch, text):
+    if text is not None:
+        written(text)
+    torch.sees = "cpu"
+    panel.start()
+    assert "flux" not in panel.picker.models and torch.asked == 1 and panel.answer() == 0
+
+
+def test_the_panel_when_the_card_is_gone(panel, torch):
+    written({"device": "cuda"})
+    A.remember("model_remove", "flux")
+    torch.sees = "cpu"
+    panel.start()
+    assert panel.first == "flux"
+    assert panel.answer() == 1 and "flux" not in panel.picker.models and panel.model_key() == "rorem"
+    assert system.config()["device"] == "cpu"
+
+
+def test_the_panel_when_there_is_a_card_now(panel, torch):
+    """The model chosen last time was not in the first menu: it comes back, unless another was picked meanwhile."""
+    for picked, then in ((None, "flux"), ("lama", "lama")):
+        engines._DEVICE = None
+        written({"device": "cpu"})
+        A.remember("model_remove", "flux")
+        panel.start()
+        assert panel.first == "rorem"
+        if picked:
+            panel.model_var.set(panel.model_labels[picked])
+        assert panel.answer() == 1 and "flux" in panel.picker.models
+        assert panel.model_key() == then == A.setting("model_remove")
+
+
+def test_the_panel_stays_on_the_tab_it_is_on(panel, torch):
+    """Fill needs the card: its tab says so until PyTorch has seen it, and the model of Remove is not lost."""
+    written({"device": "cpu"})
+    A.remember("model_remove", "flux")
+    panel.start()
+    panel.set_mode("fill")
+    assert panel.model_key() is None
+    assert panel.answer() == 1 and panel.mode == "fill" and panel.model_key() == "fill"
+    assert A.setting("model_remove") == "flux"
