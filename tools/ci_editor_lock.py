@@ -11,7 +11,8 @@ settings is touched (install.set_control_port is a stub).
   - the same, asked: the user closes it, then its ui.json gets the editor and the shortcut;
   - an update while it is open, the editor already this install's: no change, so not refused: set at once;
   - an app from before the lock: set at once, as before;
-  - removed while it is open, with --yes: the shortcut cleared, never "external editor removed" when it was refused;
+  - removed while it is open, with --yes: the shortcut cleared, never "external editor and shortcut removed" when it
+    was refused;
     the user is told to remove it in Settings; asked: once closed, its ui.json cleared;
   - removed from an app from before the lock: cleared at once; an editor that is not this install's: left alone.
 Exit status 1 at the first check that fails. Standard library only.
@@ -159,7 +160,8 @@ def main():
         use(app)
         install.unhook(d, cfg, yes=True)
         text = said()
-        expect("external editor removed" not in text, "never \"external editor removed\" when it was refused")
+        gone = "external editor and shortcut removed"
+        expect(gone not in text, f'never "{gone}" when it was refused')
         expect("remove the external editor yourself in Settings > External Editing" in text,
                "the user is told where to remove it")
         expect(install.EDIT_COMMAND not in app.settings["keymap"], "the shortcut cleared: it would start what is gone")
@@ -170,14 +172,14 @@ def main():
         use(app)
         install.unhook(d, cfg, yes=False)
         text = said()
-        expect("external editor and shortcut removed" in text, "asked: closed by the user, then removed")
+        expect(gone in text, "asked: closed by the user, then removed")
         expect(app.file()["externalEditor"] == "" and install.EDIT_COMMAND not in km(app), "its ui.json cleared")
 
         print("removed from an app from before the lock")
         app = FakeApp(t, editor=editor, locked=False)
         use(app)
         install.unhook(d, cfg, yes=True)
-        expect("external editor removed" in said() and app.settings["externalEditor"] == "", "cleared at once")
+        expect(gone in said() and app.settings["externalEditor"] == "", "cleared at once")
 
         print("an editor that is not this install's")
         app = FakeApp(t, editor="DxO PhotoLab")

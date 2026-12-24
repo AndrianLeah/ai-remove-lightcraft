@@ -59,6 +59,7 @@ from PIL import Image, ImageTk
 
 import airemove as A
 import engines
+import generation
 import system
 import ui
 from progress import JobProgress
@@ -998,8 +999,8 @@ class Panel(JobProgress):
 
     def run_generate(self, pid, mask, mode, model, prompt, n, target=None):
         """Variants of `model` for the selection (a new removal of the photo's Session, or more for the selection's;
-        target: a removal chosen in the photo's list), with the window's progress plan: each part's expected seconds
-        on this PC, the model's steps as they go (ui.App.run_job)."""
+        target: a removal chosen in the photo's list), planned and made as the window's are (generation.py), once the
+        photo and the mask are read."""
         base, s = self.session_for(pid)
         key = (base, selection_key(mask), mode)
         reflect, draw = mode == "reflect", mode == "fill"
@@ -1009,76 +1010,48 @@ class Panel(JobProgress):
         self.stop_asked.clear()  # a Stop pressed before this job was for the one before
         if s is not None:
             s.stop.clear()
+        sel = None
 
-        def variant_secs():  # a long removal's variants are filled in squares: known once its area is
-            if r is not None:
-                return s.variant_seconds(r, model)
-            return A.expected("lama" if model == "lama" else f"{model}_variant")
-        parts = []
-        if s is None:  # the photo's first selection: its Session, the mask read with it
-            parts.append(("read", _("Reading the photo and its mask from {app}…", app=self.host.name),
-                          A.expected("panel_read")))
-        elif r is None and mask is not None:  # another mask of a photo read already
-            parts.append(("mask", _("Reading the mask from {app}…", app=self.host.name), A.expected("panel_mask")))
-        if r is None:
-            parts.append(("area", _("Preparing the area"), A.expected("reflection_area" if reflect else "area")))
-        if model == "lama":  # one result
-            if r is None or not any(c[0] == "LaMa" for c in r.candidates):
-                parts.append(("lama", "LaMa", variant_secs()))
-        else:
-            if not (s.engine_loaded(model) if s is not None else self.loaded(model)):
-                parts.append(("load", _("Loading {model}", model=A.MODELS[model]), A.expected(f"{model}_load")))
-            n = 1 if reflect else n  # DAI: one result, its strength after
-            parts += [("variant", f"{A.MODELS[model]} {i + 1}/{n}", variant_secs()) for i in range(n)]
-        self.events.put(("job_start", (parts[0][1] if parts else "", sum(p[2] for p in parts))))
-        done, i, sel = 0.0, -1, None
-        while i + 1 < len(parts):
-            i += 1
-            kind, label, secs = parts[i]
-            self.events.put(("job_part", (label, done, secs)))
-            if kind == "read":
-                t0 = time.time()
-                s = self.open_photo(base, pid, mask["id"] if mask else None)
-                sel = s.init_mask
-                A.measured("panel_read", time.time() - t0)
-                r = self.gens.get(key)  # the photo's project had one for this mask: more variants for it
-                if r is not None:
-                    parts = [p for p in parts if p[0] != "area" and not (
-                        p[0] == "lama" and any(c[0] == "LaMa" for c in r.candidates))]
-                    parts[i + 1:] = [(k, lb, variant_secs() if k in ("lama", "variant") else sec)
-                                     for k, lb, sec in parts[i + 1:]]
-                    self.events.put(("job_total", done + secs + sum(p[2] for p in parts[i + 1:])))
-                    self.events.put(("thumbs", None))
-            elif kind == "mask":
-                t0 = time.time()
-                sel = A.mask_selection(self.lc, pid, mask, s.work, s.base.size)
-                A.measured("panel_mask", time.time() - t0)
-            elif kind == "area":
-                if sel is None:
-                    if not reflect:
-                        raise A.Fail(_("The mask selects nothing AI Remove can read: choose another, or make an "
-                                       "Object mask."))
-                    sel = np.ones(s.base_arr.shape[:2], bool)
-                r = s.new_removal(sel, reflection=reflect, draw=draw)
-                r.mask_name = (mask or {}).get("name")  # not carried to the result
-                self.gens[key] = r
-                A.log(f"panel: #{r.id} on {s.info.get('file_name')}")
+        def read_photo():  # the photo's first selection: its Session, the mask read with it
+            nonlocal s, sel
+            t0 = time.time()
+            s = self.open_photo(base, pid, mask["id"] if mask else None)
+            sel = s.init_mask
+            A.measured("panel_read", time.time() - t0)
+            had = self.gens.get(key)  # the photo's project had one for this mask: more variants for it
+            if had is not None:
                 self.events.put(("thumbs", None))
-                parts[i + 1:] = [(k, lb, variant_secs() if k in ("lama", "variant") else sec)
-                                 for k, lb, sec in parts[i + 1:]]
-                self.events.put(("job_total", done + secs + sum(p[2] for p in parts[i + 1:])))
-            elif kind == "lama":
-                s.run_lama(r)
-                self.events.put(("thumbs", None))
-            elif kind == "load":
-                s.get_engine(model)
-            else:
-                def prog(step, total, base=done, secs=secs, label=label):
-                    self.events.put(("job_exact", (_("{task} · step {i}/{total}", task=label, i=step, total=total),
-                                                   base + secs * step / max(1, total))))
-                s.run_model(r, model, prompt, progress=prog)
-                self.events.put(("thumbs", None))
-            done += secs
+            return s, had
+
+        def read_mask():  # another mask of a photo read already
+            nonlocal sel
+            t0 = time.time()
+            sel = A.mask_selection(self.lc, pid, mask, s.work, s.base.size)
+            A.measured("panel_mask", time.time() - t0)
+            return s, None
+
+        def new():
+            chosen = sel
+            if chosen is None:
+                if not reflect:
+                    raise A.Fail(_("The mask selects nothing AI Remove can read: choose another, or make an "
+                                   "Object mask."))
+                chosen = np.ones(s.base_arr.shape[:2], bool)
+            made = s.new_removal(chosen, reflection=reflect, draw=draw)
+            made.mask_name = (mask or {}).get("name")  # not carried to the result
+            self.gens[key] = made
+            A.log(f"panel: #{made.id} on {s.info.get('file_name')}")
+            self.events.put(("thumbs", None))
+            return made
+        before = []
+        if s is None:
+            before = [(read_photo, _("Reading the photo and its mask from {app}…", app=self.host.name),
+                       A.expected("panel_read"))]
+        elif r is None and mask is not None:
+            before = [(read_mask, _("Reading the mask from {app}…", app=self.host.name), A.expected("panel_mask"))]
+        generation.run(s, r, 1 if reflect else n, model, prompt, self.held,  # DAI: one result, its strength after
+                       lambda kind, data: self.events.put((kind, data)), new,
+                       lambda r: self.events.put(("thumbs", None)), before=before)
         self.events.put(("progress", _("Choose a variant, then save it to {app}.", app=self.host.name)))
 
     def open_photo(self, base, pid, mask_id):
@@ -1127,10 +1100,6 @@ class Panel(JobProgress):
             elif r.reflects() and r.mask_name is None and r.mask_e.all():  # the whole photo's: the Reflections tab's,
                 self.gens.setdefault((pid, None, "reflect"), r)  # its strength moved, never a second one on top
         return s
-
-    def loaded(self, model):
-        """Whether `model`'s engine is loaded (Session.engine_loaded, before the photo has a Session)."""
-        return self.held.loaded(model)
 
     # -------------------------------------------------------------- the removal shown, its variants, the photo's list
     def current_key(self):
