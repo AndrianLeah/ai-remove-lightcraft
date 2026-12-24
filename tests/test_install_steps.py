@@ -200,7 +200,7 @@ def test_a_settings_file_cut_short_by_a_power_cut_is_read_from_its_copy(app, ins
     monkeypatch.setattr(hookup, "ui_json", lambda host: app)
     hookup.edit_ui_json("ours")
     assert settings(app)["theme"] == "dark" and settings(app)["externalEditor"] == "ours"
-    assert [p.name for p in app.parent.glob("ui.json*")] == ["ui.json", "ui.json.before-airemove"]
+    assert sorted(p.name for p in app.parent.glob("ui.json*")) == ["ui.json", "ui.json.before-airemove"]
 
 
 # ------------------------------------------------------------------------------------------------ airemove.json
