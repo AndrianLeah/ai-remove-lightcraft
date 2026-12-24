@@ -62,6 +62,7 @@ sys.path.insert(0, str(HERE))
 from rawdng import RawDNG  # noqa: E402
 import exifcopy  # noqa: E402
 import imagefile  # noqa: E402
+import model_files  # noqa: E402
 import engines  # noqa: E402
 import holder  # noqa: E402
 import blend  # noqa: E402
@@ -155,7 +156,7 @@ SRGB16 = (RawDNG.oetf(np.arange(65536) / 65535) * 255).round().astype(np.uint8) 
 # the attribute each engine lives in, in the holder and in a Session: sdxl, rorem, flux, qwen... (one loaded at a time)
 ENGINE_ATTRS = holder.EngineHolder(ENGINES).attrs
 # models AI Remove had and no longer runs, and the one that does their job now (--auto, the MCP server)
-RETIRED = {"objectclear": "osor"}
+RETIRED = model_files.RETIRED
 TILE_SIZES = {m: s.sizes for m, s in ENGINES.items()}
 # SDXL fills a long, thin hole with a long, thin thing (a plank where a cord was, a rod where a pole was), in one pass
 # and more so in squares, measured: its variants stay in one pass. It still redraws for "Full detail" without FLUX.

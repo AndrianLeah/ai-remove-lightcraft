@@ -23,7 +23,7 @@ import system  # noqa: E402
 # what fills a removal: the window's four first (lama, rorem, flux, qwen), then SDXL and OSOR, which it keeps out of
 # its menu (model_files: the one list; SAM 3 selects). A retired name still works: objectclear runs OSOR.
 FILL_MODELS = ["lama", "rorem", "flux", "qwen", "sdxl", "osor"]
-RETIRED = {"objectclear": "osor"}
+RETIRED = mf.RETIRED
 
 PROTOCOL = "2025-06-18"
 WIN = system.system() == "windows"

@@ -655,7 +655,12 @@ def link_or_copy(src, dst):
             return how
         except (OSError, NotImplementedError, AttributeError):
             pass
-    shutil.copyfile(src, dst)
+    tmp = dst.with_name(f"{dst.name}.{os.getpid()}.tmp")  # a copy cut short is never taken for the file
+    try:
+        shutil.copyfile(src, tmp)
+        replace_file(tmp, dst)
+    finally:
+        tmp.unlink(missing_ok=True)
     return "copy"
 
 

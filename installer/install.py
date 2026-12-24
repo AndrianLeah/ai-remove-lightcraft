@@ -28,6 +28,7 @@ install folder. Standard library only. What it does, in order (each step can be 
 installed, else LightCraft.
 """
 import argparse
+import copy
 import atexit
 import getpass
 import json
@@ -159,7 +160,8 @@ class Stop(Exception):
     pass
 
 
-def ask(question, default=True, yes=False):
+def ask(question, default=True, yes=False, nobody="default"):
+    """A yes/no question. nobody: what it means that there is nobody to answer (no terminal)."""
     if yes:
         return default
     hint = _("[Y/n]") if default else _("[y/N]")
@@ -167,7 +169,7 @@ def ask(question, default=True, yes=False):
         try:
             a = input(f"{question} {hint} ").strip().lower()
         except EOFError:
-            return default
+            return default if nobody == "default" else nobody
         if not a:
             return default
         if a[0] in "ysj":  # yes / sì / ja
@@ -267,11 +269,66 @@ def output(cmd, timeout=30):
         return ""
 
 
-def gb_free(path):
+def nearest(path):
+    """The folder itself, or the nearest one above it that is there; Stop when not even its drive is."""
     p = Path(path)
     while not p.exists():
+        if p.parent == p:
+            raise Stop(_("{dir} cannot be reached: connect its drive, or choose another models folder in AI Remove's "
+                         "Settings", dir=path))
         p = p.parent
-    return shutil.disk_usage(p).free / 2 ** 30
+    return p
+
+
+def gb_free(path):
+    return shutil.disk_usage(nearest(path)).free / 2 ** 30
+
+
+def drive(path):
+    return nearest(path).stat().st_dev
+
+
+def space(needs):
+    """[(folder, GB free, GB needed)], one per drive, of [(folder, GB to write there)]."""
+    drives = {}
+    for folder, gb in needs:
+        where = drives.setdefault(drive(folder), [folder, 0.0])
+        where[1] += gb
+    return [(folder, gb_free(folder), gb) for folder, gb in drives.values()]
+
+
+def short_of_space(drives):
+    """(folder, GB missing) of the first drive too full for what goes there, with 2 GB to spare; None if none is."""
+    return next(((folder, gb + 2 - free) for folder, free, gb in drives if gb and free < gb + 2), None)
+
+
+def in_use(program):
+    """Whether a program runs from this file. Windows then refuses to write it — an antivirus reading it does for a
+    moment, hence more than one look; elsewhere the file of a running program can be replaced: never."""
+    if system.system() != "windows" or not program.exists():
+        return False
+    for __ in range(4):
+        try:
+            with open(program, "r+b"):
+                return False
+        except PermissionError:
+            time.sleep(0.25)
+    return True
+
+
+def need_closed(d, yes):
+    """Stop while AI Remove runs from d: on Windows its files could be neither replaced nor removed, and the step would
+    end half way. The user is asked to close it, up to three times (never with --yes)."""
+    tries = 0
+    while in_use(launcher_exe(d)):
+        try:
+            if yes or tries >= 3:
+                raise EOFError
+            input("  " + _("AI Remove is open: close it (its window and its panel), then press Enter… "))
+        except EOFError:
+            raise Stop(_("AI Remove is open: close it (its window and its panel), then start again. Nothing was "
+                         "changed.")) from None
+        tries += 1
 
 
 # ------------------------------------------------------------------------------------------------ 1. the computer
@@ -285,7 +342,7 @@ def detect_gpus():
             name, mem = line.rsplit(",", 1)
             gpus.append(("nvidia", name.strip(), round(float(mem) / 1024, 1) if mem.strip().isdigit() else None))
     if s == "windows":
-        ps = ("Get-ItemProperty 'HKLM:\\SYSTEM\\ControlSet001\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}"
+        ps = ("Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}"
               "\\0*' -ErrorAction SilentlyContinue | ForEach-Object { \"$($_.DriverDesc)|$($_.'HardwareInformation."
               "qwMemorySize')\" }")
         for line in output(["powershell", "-NoProfile", "-Command", ps]).splitlines():
@@ -442,6 +499,9 @@ def copy_app(d):
         dst = d / name
         if src.is_dir():
             shutil.copytree(src, dst, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            for f in dst.rglob("*.py"):  # a module only an older version had: it could be taken for another's
+                if not (src / f.relative_to(dst)).exists() and not (d / ".git").exists():
+                    f.unlink()
         else:
             shutil.copy2(src, dst)
     out.write("  " + _("app copied to {dir}", dir=d))
@@ -449,6 +509,24 @@ def copy_app(d):
 
 def venv_python(d):
     return d / "venv" / ("Scripts/python.exe" if system.system() == "windows" else "bin/python")
+
+
+def torch_there(d, flavour, build=None):
+    """Whether the install has PyTorch already, for an NVIDIA card the build it needs: an update does not download it
+    again (make_venv, which asks PyTorch itself)."""
+    for site in [d / "venv" / "Lib" / "site-packages", *(d / "venv" / "lib").glob("python*/site-packages")]:
+        try:
+            text = (site / "torch" / "version.py").read_text(encoding="utf-8")
+        except OSError:
+            continue
+        cuda = re.search(r"^cuda\b[^=]*= *'([\d.]+)'", text, re.M)
+        return not (flavour == "cuda" and build and cuda) or cuda.group(1) == CUDA_BUILDS[build]
+    return False
+
+
+def uv_cache(d):
+    """uv's cache, where what it downloads is unpacked: linked into the install on the same drive, copied from another."""
+    return Path(output([uv_exe(), "cache", "dir"]).strip() or d)
 
 
 def make_venv(d, flavour, reinstall=False, build=None, retry=True):
@@ -708,6 +786,37 @@ def launcher_exe(d):
     return d / "venv" / ("Scripts/airemove.exe" if system.system() == "windows" else "bin/airemove")
 
 
+def applescript_text(text):
+    """text as an AppleScript expression in ASCII: osacompile may read a script as MacRoman, where the UTF-8 bytes of an
+    accent in the install folder would name another folder."""
+    parts = []
+    for ascii_, other in re.findall(r"([\x20-\x7e]+)|(.)", str(text), re.S):
+        parts.append(f"(character id {ord(other)})" if other else
+                     '"' + ascii_.replace("\\", "\\\\").replace('"', '\\"') + '"')
+    return " & ".join(parts) or '""'
+
+
+KEPT = ".before-airemove"  # what had the name of one of our files, kept next to it until uninstall
+
+
+def write_entry(entry, text, d):
+    """Linux: AI Remove's menu entry. Another program's of that name is kept: remove_entry puts it back."""
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    if entry.exists() and not re.search(r'^Exec=".*[/\\]airemove(\.exe)?" ', entry.read_text(encoding="utf-8"), re.M):
+        os.replace(entry, entry.with_name(entry.name + KEPT))
+    entry.write_text(text, encoding="utf-8")
+
+
+def remove_entry(entry, d):
+    """The menu entry goes when it is this install's (another one may have written its own over it)."""
+    if str(launcher_exe(d)) not in entry.read_text(encoding="utf-8"):
+        return
+    entry.unlink()
+    kept = entry.with_name(entry.name + KEPT)
+    if kept.exists():
+        os.replace(kept, entry)
+
+
 def make_shortcuts(d, cfg):
     s = system.system()
     icon = d / "assets" / "icon"
@@ -747,15 +856,15 @@ def make_shortcuts(d, cfg):
         return str(launcher_exe(d))
     if s == "macos":
         app = Path.home() / "Applications" / f"{APP_NAME}.app"
-        exe = str(launcher_exe(d)).replace("\\", "\\\\").replace('"', '\\"')
+        exe = f"quoted form of ({applescript_text(launcher_exe(d))})"
         script = d / "launcher" / "AI Remove.applescript"
         script.write_text(
             'on run\n'
-            f'\tdo shell script quoted form of "{exe}" & " > /dev/null 2>&1 &"\n'
+            f'\tdo shell script {exe} & " > /dev/null 2>&1 &"\n'
             'end run\n\n'
             'on open theFiles\n'
             '\trepeat with f in theFiles\n'
-            f'\t\tdo shell script quoted form of "{exe}" & " " & quoted form of POSIX path of f & " > /dev/null 2>&1 &"\n'
+            f'\t\tdo shell script {exe} & " " & quoted form of POSIX path of f & " > /dev/null 2>&1 &"\n'
             '\t\texit repeat\n'
             '\tend repeat\n'
             'end open\n', encoding="utf-8")
@@ -784,15 +893,13 @@ def make_shortcuts(d, cfg):
         for f in (sz_dir / kind).iterdir():
             shutil.copyfile(f, dst / f.name)
     entry = data / "applications" / "airemove.desktop"
-    entry.parent.mkdir(parents=True, exist_ok=True)
-    entry.write_text("[Desktop Entry]\nType=Application\nName=AI Remove\n"
+    write_entry(entry, "[Desktop Entry]\nType=Application\nName=AI Remove\n"
                      "GenericName=Object removal for LightCraft and Chromaforge\n"
                      "GenericName[it]=Rimozione oggetti per LightCraft e Chromaforge\n"
                      "Comment=Removes objects from photos with AI, in LightCraft, in Chromaforge or on its own\n"
                      "Comment[it]=Rimuove oggetti dalle foto con l'AI, in LightCraft, in Chromaforge o da solo\n"
                      f'Exec="{launcher_exe(d)}" %f\nIcon=airemove\nTerminal=false\n'
-                     f"Categories=Graphics;Photography;\nMimeType={LINUX_PROJECT_MIME};\nStartupWMClass=Airemove\n",
-                     encoding="utf-8")
+                     f"Categories=Graphics;Photography;\nMimeType={LINUX_PROJECT_MIME};\nStartupWMClass=Airemove\n", d)
     output(["update-desktop-database", str(entry.parent)])
     linux_project_type(data)
     cfg["shortcut"] = str(entry)
@@ -1008,20 +1115,52 @@ def is_ours(value, d, cfg):
     return v in [norm(x) for x in (cfg.get("editor"), cfg.get("shortcut")) if x] or v.startswith(norm(d) + os.sep)
 
 
-def edit_ui_json(editor, remove=None, host=system.LIGHTCRAFT):
-    """Set (or clear) the external editor and the shortcut in the app's ui.json — only while the app is closed
-    (it rewrites the file when it quits). Written in place: on Windows a new file under AppData made from inside a
-    packaged app (the Claude app) would be invisible to the app. remove: a test of the current editor (is_ours);
-    the editor and the shortcut are cleared only when it says yes. Returns whether the file was changed."""
+def editor_before(d, cfg, host, settings):
+    """Keep in cfg the external editor and the shortcut the user had in the app before ours, to put them back at
+    uninstall. settings: the app's; with our own editor there (an update) what is kept stays."""
+    if is_ours(settings.get("externalEditor"), d, cfg):
+        return
+    km = settings.get("keymap")
+    cfg[host.cfg_key("editor_before")] = {"editor": settings.get("externalEditor") or "",
+                                          "shortcut": (km if isinstance(km, dict) else {}).get(EDIT_COMMAND) or ""}
+
+
+def write_in_place(p, text):
+    """On Windows a new file under AppData made from inside a packaged app (the Claude app) would be invisible to the
+    app: the file itself is written, not another put in its place."""
+    with open(p, "r+" if p.exists() else "w", encoding="utf-8") as f:
+        f.seek(0)
+        f.write(text)
+        f.truncate()
+
+
+def put_back(safe, p):
+    shutil.copyfile(safe, p)
+    safe.unlink()
+
+
+def edit_ui_json(editor, remove=None, host=system.LIGHTCRAFT, shortcut="", seen=lambda settings: None):
+    """Set the external editor and its shortcut in the app's ui.json — only while the app is closed (it rewrites the
+    file when it quits). seen: given the settings before the change. remove: a test of the current editor (is_ours);
+    only when it says yes the editor, and our shortcut, become the given ones ("": none). A copy stays next to the file
+    while it is written: a write cut short is put back, at once or the next time. Returns whether it was changed."""
     p = ui_json(host)
     data = {}
+    safe = p.with_name("ui.json.airemove-safe")
+    if safe.exists():
+        try:
+            json.loads(p.read_text(encoding="utf-8-sig"))
+            safe.unlink()
+        except (OSError, ValueError):
+            put_back(safe, p)
     if p.exists():
         raw = p.read_text(encoding="utf-8-sig")
         data = json.loads(raw) if raw.strip() else {}
         st = data.get("settings", {}) if isinstance(data, dict) else None
         if not isinstance(st, dict) or not isinstance(st.get("keymap", {}), dict):
             raise ValueError(f"{p.name} does not hold an object of settings")
-        backup = p.with_name("ui.json.before-airemove")
+        seen(st)
+        backup = p.with_name("ui.json" + KEPT)
         if not backup.exists() and not remove:
             backup.write_text(raw, encoding="utf-8")
     st = data.setdefault("settings", {})
@@ -1029,18 +1168,25 @@ def edit_ui_json(editor, remove=None, host=system.LIGHTCRAFT):
     if remove:
         if not remove(st.get("externalEditor")):
             return False
-        st["externalEditor"] = ""
+        st["externalEditor"] = editor
         if km.get(EDIT_COMMAND) == SHORTCUT:
-            km.pop(EDIT_COMMAND, None)
+            km.pop(EDIT_COMMAND)
+            if shortcut:
+                km[EDIT_COMMAND] = shortcut
     else:
         st["externalEditor"] = editor
         km[EDIT_COMMAND] = SHORTCUT
     p.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(data, indent=2, ensure_ascii=False)
-    with open(p, "r+" if p.exists() else "w", encoding="utf-8") as f:
-        f.seek(0)
-        f.write(text)
-        f.truncate()
+    had = p.exists()
+    if had:
+        shutil.copyfile(p, safe)
+    try:
+        write_in_place(p, json.dumps(data, indent=2, ensure_ascii=False))
+    except BaseException:
+        if had:
+            put_back(safe, p)
+        raise
+    safe.unlink(missing_ok=True)
     return True
 
 
@@ -1101,7 +1247,10 @@ def wait_closed(host, yes):
     while lc_running(host):
         if yes or tries >= 3:
             return False
-        input("  " + _("{app} is open: close it (save your work), then press Enter… ", app=host.name))
+        try:
+            input("  " + _("{app} is open: close it (save your work), then press Enter… ", app=host.name))
+        except EOFError:  # nobody to close it
+            return False
         tries += 1
     return True
 
@@ -1128,6 +1277,9 @@ def configure_lightcraft(d, cfg, editor, yes=False, host=system.LIGHTCRAFT):
                               "(install --configure-lightcraft, or the MCP tool configure_lightcraft) for its external "
                               "editor and shortcut", app=host.name)
     if lc_request(port, "engine.execute", {"command": "library.state", "params": {}}, host=host):
+        now = lc_request(port, "ui.set", {}, host=host)  # no change: replies with the app's current settings
+        if now and now.get("ok"):
+            editor_before(d, cfg, host, (now.get("result") or {}).get("settings") or {})
         r1 = lc_request(port, "ui.set", {"settings": {"externalEditor": editor}}, host=host)
         if r1 and r1.get("ok"):
             # the shortcut only once the editor is this AI Remove: else it would start whatever editor the app had
@@ -1149,7 +1301,7 @@ def configure_lightcraft(d, cfg, editor, yes=False, host=system.LIGHTCRAFT):
         return "pending", _("{app} is open: close it, then run the configuration again "
                             "(install --configure-lightcraft, or the MCP tool configure_lightcraft)", app=host.name)
     try:
-        edit_ui_json(editor, host=host)
+        edit_ui_json(editor, host=host, seen=lambda settings: editor_before(d, cfg, host, settings))
     except (OSError, ValueError) as e:  # the rest of the install goes on, and airemove.json keeps what was set
         cfg[host.key] = "pending"
         return "pending", _("{app}: its settings file could not be changed ({error}): open {app} once, close it, then "
@@ -1178,15 +1330,37 @@ def configure_apps(d, cfg, editor, apps, yes=False):
 
 
 # ------------------------------------------------------------------------------------------------ status / uninstall
-def read_cfg(d):
+class Cfg(dict):
+    """airemove.json, with what it held when it was `read`: write_cfg changes only what the installer changed since."""
+
+    def __init__(self, data):
+        super().__init__(data)
+        self.read = copy.deepcopy(data)
+
+
+def _cfg_now(d):
     try:
-        return json.loads((d / "airemove.json").read_text(encoding="utf-8-sig"))
+        data = json.loads((d / "airemove.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return {}
+    return data if isinstance(data, dict) else {}
+
+
+def read_cfg(d):
+    return Cfg(_cfg_now(d))
 
 
 def write_cfg(d, cfg):
-    system.write_json(d / "airemove.json", cfg, indent=1, ensure_ascii=False)  # whole: the app may be reading it
+    """What the installer changed in cfg since it read it, into the file as it is now: an installation takes up to an
+    hour, and the Settings window may have saved there meanwhile. cfg becomes what is written."""
+    now = _cfg_now(d)
+    for k in set(cfg.read) - set(cfg):
+        now.pop(k, None)
+    now.update({k: v for k, v in cfg.items() if k not in cfg.read or cfg.read[k] != v})
+    system.write_json(d / "airemove.json", now, indent=1, ensure_ascii=False)  # whole: the app may be reading it
+    cfg.clear()
+    cfg.update(now)
+    cfg.read = copy.deepcopy(now)
 
 
 def status(d):
@@ -1220,8 +1394,13 @@ def status(d):
 
 
 def unhook(d, cfg, host=system.LIGHTCRAFT, yes=False):
-    """The app's external editor and shortcut, when they are this install's: cleared live, else in its ui.json once
-    the app is closed (LightCraft refuses the editor live: see configure_lightcraft)."""
+    """The app's external editor and shortcut, when they are this install's: what the user had before them is put back
+    (editor_before; else none), live, else in its ui.json once the app is closed (LightCraft refuses the editor live:
+    see configure_lightcraft)."""
+    before = cfg.get(host.cfg_key("editor_before")) or {}
+    editor, shortcut = before.get("editor") or "", before.get("shortcut") or ""
+    gone = (_("{app}: its earlier external editor is back: {editor}", app=host.name, editor=editor) if editor else
+            _("{app}: external editor and shortcut removed", app=host.name))
     port = int(cfg.get(host.cfg_key("port")) or host.default_port)
     ours = lambda v: is_ours(v, d, cfg)  # noqa: E731
     live = lc_request(port, "ui.set", {}, host=host)  # no change: replies with the app's current settings
@@ -1232,10 +1411,10 @@ def unhook(d, cfg, host=system.LIGHTCRAFT, yes=False):
             return
         if (st.get("keymap") or {}).get(EDIT_COMMAND) == SHORTCUT:  # ours in any case: it would start what is gone
             lc_request(port, "engine.execute", {"command": "app.setShortcut",
-                                                "params": {"id": EDIT_COMMAND, "shortcut": ""}}, host=host)
-        r = lc_request(port, "ui.set", {"settings": {"externalEditor": ""}}, host=host)
+                                                "params": {"id": EDIT_COMMAND, "shortcut": shortcut}}, host=host)
+        r = lc_request(port, "ui.set", {"settings": {"externalEditor": editor}}, host=host)
         if r and r.get("ok"):
-            out.write("  " + _("{app}: external editor removed", app=host.name))
+            out.write("  " + gone)
             return
         out.write("  " + _("{app} does not let another program change its external editor while it is open",
                            app=host.name))
@@ -1244,8 +1423,8 @@ def unhook(d, cfg, host=system.LIGHTCRAFT, yes=False):
                              app=host.name))
         return
     try:
-        done = edit_ui_json("", remove=ours, host=host)
-        out.write("  " + (_("{app}: external editor and shortcut removed", app=host.name) if done else
+        done = edit_ui_json(editor, remove=ours, host=host, shortcut=shortcut)
+        out.write("  " + (gone if done else
                           _("{app}: its external editor is not this installation, left as it is", app=host.name)))
     except (OSError, ValueError) as e:
         out.write("  ! " + _("ui.json not changed: {error}", error=e))
@@ -1268,6 +1447,9 @@ def made_here(d, item):
     return item.name in MADE or re.fullmatch(r"(airemove\.json|install-status\.json)\.\d+\.tmp", item.name) is not None
 
 
+REMOVE_EVERY = 5  # s: Windows, how often what is in use at the end of uninstall is tried again
+
+
 def uninstall(d, keep_models, yes):
     if system.install_running(d):
         raise another_install(d, system.install_running(d))
@@ -1275,10 +1457,14 @@ def uninstall(d, keep_models, yes):
         raise Stop(_("{dir} is not an AI Remove installation: nothing was removed", dir=d))
     cfg = read_cfg(d)
     s = system.system()
-    if not ask((_("Uninstall AI Remove from {dir}, keeping the models?", dir=d) if keep_models else
+    sure = ask((_("Uninstall AI Remove from {dir}, keeping the models?", dir=d) if keep_models else
                 _("Uninstall AI Remove from {dir}?", dir=d)) + " " +
-               _("The photos, the DNGs made and the .airemove projects next to the RAWs stay."), True, yes):
+               _("The photos, the DNGs made and the .airemove projects next to the RAWs stay."), True, yes, nobody=None)
+    if sure is None:
+        out.write(_("Nobody answered: nothing was removed (--yes uninstalls without asking)."))
+    if not sure:
         return
+    need_closed(d, yes)
     for host in system.HOSTS:  # LightCraft as before; Chromaforge where this install set it up
         if host is system.LIGHTCRAFT or cfg.get(host.key):
             unhook(d, cfg, host, yes)
@@ -1287,7 +1473,9 @@ def uninstall(d, keep_models, yes):
     sc = cfg.get("shortcut")
     if sc and s == "macos" and Path(sc).exists():
         output([LSREGISTER, "-u", sc])  # its .airemove type goes with it
-    if sc and Path(sc).exists():
+    if sc and s == "linux" and Path(sc).exists():
+        remove_entry(Path(sc), d)
+    elif sc and Path(sc).exists():
         (shutil.rmtree if Path(sc).is_dir() else os.remove)(sc)
     if s == "windows":
         output(["reg", "delete", WIN_UNINSTALL_KEY, "/f"])
@@ -1318,13 +1506,15 @@ def uninstall(d, keep_models, yes):
             left.append(item)  # in use: on Windows this very Python; removed once it has quit
     if left and s == "windows":
         import tempfile
-        bat = Path(tempfile.gettempdir()) / "airemove-uninstall.cmd"
+        bat = Path(tempfile.gettempdir()) / f"airemove-uninstall-{os.getpid()}.cmd"
         # cmd reads a batch file in the console's code page, and this one runs detached, with no console to switch
         # to UTF-8: the install folder (an accent in it: Removè) comes in an environment variable, which cmd keeps in
         # Unicode; the file holds only our own names (ASCII: what made_here knows)
         gone = "%AIREMOVE_UNINSTALLED%"
-        lines = ["@echo off", "ping 127.0.0.1 -n 4 >nul"]
+        # tried for an hour: the MCP server that asked for this may run on the install's own Python
+        lines = ["@echo off", "for /l %%i in (1,1,720) do (", f"ping 127.0.0.1 -n {REMOVE_EVERY + 1} >nul"]
         lines += [f'rmdir /s /q "{gone}\\{p.name}" 2>nul & del /f /q "{gone}\\{p.name}" 2>nul' for p in left]
+        lines += [" ".join(f'if not exist "{gone}\\{p.name}"' for p in left) + " goto done", ")", ":done"]
         if not keep and not theirs:
             lines.append(f'rmdir "{gone}" 2>nul')  # the folder itself, when nothing is left in it
         lines.append('del "%~f0"')
@@ -1338,6 +1528,11 @@ def uninstall(d, keep_models, yes):
             pass
     out.write(_("AI Remove uninstalled.") + (" " + _("The models stay in {dir}.", dir=d / "models")
                                               if keep_models else ""))
+    if s == "windows" and any(p.name == "venv" for p in left):
+        out.write(_("Some of its files are in use: they go by themselves within an hour, once the programs using them "
+                    "(an AI assistant's connection to AI Remove) are closed."))
+    if cfg.get("models_dir") and Path(cfg["models_dir"]).exists():
+        out.write(_("The models folder chosen in Settings is left as it is: {dir}", dir=cfg["models_dir"]))
     if theirs:
         out.write(_("Left in {dir}, not made by AI Remove: {names}", dir=d, names=", ".join(sorted(theirs))))
     mine = sorted(set((cfg.get("model_paths") or {}).values()))
@@ -1504,9 +1699,14 @@ def main():
             drop("osor", _("OSOR runs on FLUX: add flux to the models (it is skipped now)"))
     paths = mine()
     need = list(dict.fromkeys(p for m in wanted for p in MODELS[m].parts if source(p) == "get"))
-    total = TORCH_FLAVOURS[flavour][1] + sum(mf.PARTS[p].gb for p in need)
-    out.write("\n  " + _("folder: {dir}  ·  free space {free} GB  ·  needed ~{need} GB", dir=d,
-                           free=f"{gb_free(d):.0f}", need=f"{total:.0f}"))
+    torch_gb = TORCH_FLAVOURS[flavour][1] if args.reinstall or not torch_there(d, flavour, build) else 0
+    cache = uv_cache(d) if torch_gb else d
+    drives = space([(d, torch_gb), (models_dir, sum(mf.PARTS[p].gb for p in need)),
+                    (cache, torch_gb if drive(cache) != drive(d) else 0)])
+    out.write("")
+    for folder, free, gb in drives:
+        out.write("  " + _("folder: {dir}  ·  free space {free} GB  ·  needed ~{need} GB", dir=folder,
+                           free=f"{free:.0f}", need=f"{gb:.0f}"))
     for m in [m for m in wanted if MODELS[m].offered]:
         mod = MODELS[m]
         src = {p: source(p) for p in mod.parts}
@@ -1521,11 +1721,13 @@ def main():
              + _("licence {licence}", licence=mod.licence), "   ", "       ")
         for p in [p for p, s in src.items() if s == "yours"]:
             out.write(f"       {p}: {paths[p]}")
-    if gb_free(d) < total + 2:
-        raise Stop(_("not enough space: free at least {gb} GB or pick another folder (--dir)",
-                     gb=f"{total + 2 - gb_free(d):.0f}"))
+    short = short_of_space(drives)
+    if short:
+        raise Stop(_("not enough space on the drive of {dir}: free at least {gb} GB or pick another folder (--dir)",
+                     dir=short[0], gb=f"{short[1]:.0f}"))
     if not ask(_("Go ahead?"), True, args.yes):
         raise Stop(_("cancelled"))
+    need_closed(d, args.yes)
 
     out.title(2, _("The app's files"))
     d.mkdir(parents=True, exist_ok=True)

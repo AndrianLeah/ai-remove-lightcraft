@@ -15,7 +15,6 @@ Hold "Originale" (or \\) to compare with the photo before the removals.
 
 Windows, macOS and Linux: modifiers, mouse buttons and the wheel differ between Tk's backends (see PLATFORM below).
 """
-import ctypes
 import os
 import queue
 import threading
@@ -69,10 +68,7 @@ class App(JobProgress):
         # to remove (Qwen-Image); PROMPT_MODE says which one the chosen model reads
         self.prompt_text, self.prompt_mode = {"fill": "", "name": "", "draw": ""}, "fill"
         self.qwen_names = {}  # removal id -> what Qwen-Image recognised in its selection
-        try:
-            ctypes.windll.shcore.SetProcessDpiAwareness(1)
-        except Exception:
-            pass
+        real_pixels()
         # WM_CLASS "Airemove": the Linux menu entry matches it
         r = self.root = tk.Toplevel(master, class_="airemove") if master is not None else tk.Tk(className="airemove")
         check_fonts(r)  # the symbols in the texts: glyphs()

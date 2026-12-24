@@ -215,12 +215,7 @@ class Panel(JobProgress):
         # the app's right edge (a double-click on its header docks it again)
         self.offset = A.setting("panel_offset")
         self._drag = None
-        if sys.platform == "win32":
-            try:
-                import ctypes
-                ctypes.windll.shcore.SetProcessDpiAwareness(1)  # as the window: pixels as the app's rectangle
-            except Exception:
-                pass
+        ui.real_pixels()  # as the window: pixels as the app's rectangle
         r = self.root = tk.Tk(className="airemove")
         ui.check_fonts(r)  # the symbols in the texts: ui.glyphs()
         r.title("AI Remove")

@@ -328,6 +328,9 @@ _OPEN = {}  # the window, while it is open (one per process)
 def open_window(master=None, on_change=None):
     """The Settings window, over master (the window's or the panel's root); the one open comes forward instead."""
     w = _OPEN.get("w")
+    if w is not None and w.master is not master:  # of the panel's full window, now hidden or gone, or of the panel
+        w.close()
+        w = None
     if w is not None and w.alive():
         w.top.deiconify()
         w.top.lift()
@@ -339,6 +342,8 @@ def open_window(master=None, on_change=None):
 
 def run():
     """airemove --settings: the window on its own."""
+    import uitheme
+    uitheme.real_pixels()
     w = Window(None, None)
     w.top.mainloop()
     return 0
@@ -350,7 +355,7 @@ class Window:
         from tkinter import ttk
         import ui
         self.tk, self.ui, self.on_change = tk, ui, on_change
-        self.own_root = master is None
+        self.master = master
         top = self.top = tk.Tk(className="airemove") if master is None else tk.Toplevel(master)
         ui.check_fonts(top)  # the symbols in the texts: ui.glyphs()
         self.k = k = max(1.0, top.winfo_fpixels("1i") / 96.0)
@@ -394,7 +399,11 @@ class Window:
         ui.bring_to_front(top)
 
     def alive(self):
-        return not self.closed
+        """Open: neither closed nor gone with the window it was opened from."""
+        try:
+            return not self.closed and bool(self.top.winfo_exists())
+        except self.tk.TclError:
+            return False
 
     # -------------------------------------------------------------- layout
     def button(self, master, text, cmd, accent=False, small=True):

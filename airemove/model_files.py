@@ -131,6 +131,7 @@ SDXL_FILES = ["model_index.json", "scheduler/scheduler_config.json",
               "vae/config.json", "vae/diffusion_pytorch_model.fp16.safetensors"]
 FLUX_FILES = ["model_index.json", "LICENSE.md", "scheduler/*", "text_encoder/*", "text_encoder_2/*", "tokenizer/*",
               "tokenizer_2/*", "transformer/config.json", "vae/*"]
+RETIRED = {"objectclear": "osor"}  # a model's earlier name, still accepted -> the one that does its work
 PARTS = {p.name: p for p in (
     Part("lama", 0.19, ["lama_fp32.onnx"], "Carve/LaMa-ONNX", ["lama_fp32.onnx"]),
     Part("sam3", 3.21, [SAM3_WEIGHTS], "facebook/sam3", [SAM3_WEIGHTS], check=_sam3, gated=True),
@@ -219,11 +220,16 @@ MODELS = {
 
 
 # ------------------------------------------------------------------------------------------------ where they are
+PARTIAL = ".airemove-partial"  # in a part's folder until all its files are there (fetch_models.unfinished)
+
+
 def part_ok(part, folder):
-    """The folder holds this part: its files, and what its check looks for."""
+    """The folder holds this part: its files, what its check looks for, and no download or copy cut short (PARTIAL)."""
     if not folder:
         return False
     p, d = PARTS[part], Path(folder)
+    if (d / PARTIAL).exists():
+        return False
     for need in p.need:
         if not any((d / n).is_file() for n in (need if isinstance(need, tuple) else (need,))):
             return False

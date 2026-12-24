@@ -8,7 +8,7 @@ import tkinter as tk
 
 import i18n
 import system
-from i18n import _, _n, N_
+from i18n import _, _n, N_, num  # noqa: F401  (num: for the windows)
 
 # ---------------------------------------------------------------------------------------------- PLATFORM
 MAC, WIN = sys.platform == "darwin", sys.platform == "win32"
@@ -65,10 +65,14 @@ def mods(e):
     return bool(st & (0x4 | CMD_MASK)), bool(st & 0x1), bool(st & ALT_MASK)
 
 
-def num(x, decimals):
-    """A number with the language's decimal mark (1.5 / 1,5)."""
-    t = f"{x:.{decimals}f}"
-    return t.replace(".", ",") if i18n.language() == "it" else t
+def real_pixels():
+    """Windows: this process draws in the screen's own pixels (at 125 % and more its windows would be stretched, and
+    blurred). Before the first window."""
+    if WIN:
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            pass
 
 
 def bring_to_front(root):
