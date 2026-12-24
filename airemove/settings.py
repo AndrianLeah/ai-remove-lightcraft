@@ -353,19 +353,20 @@ def run():
 class Window:
     def __init__(self, master, on_change):
         import tkinter as tk
-        from tkinter import ttk
+        from tkinter import font as tkfont, ttk
         import ui
-        self.tk, self.ui, self.on_change = tk, ui, on_change
+        self.tk, self.tkfont, self.ui, self.on_change = tk, tkfont, ui, on_change
         self.master = master
         top = self.top = tk.Tk(className="airemove") if master is None else tk.Toplevel(master)
         ui.check_fonts(top)  # the symbols in the texts: ui.glyphs()
+        ui.plain_labels(top)
         self.k = k = max(1.0, top.winfo_fpixels("1i") / 96.0)
         win = sys.platform == "win32"
         fam = "Segoe UI" if win else ("Helvetica" if sys.platform == "darwin" else "TkDefaultFont")
-        base = 9 if win else 11
+        base = 10 if win else 11
         self.f_txt, self.f_small = (fam, base), (fam, base - 1)
         self.f_bold, self.f_head = (fam, base, "bold"), (fam, base - 2, "bold")
-        self.f_title = (fam, base + 4, "bold")
+        self.f_title = (fam, base + (3 if win else 4), "bold")
         top.title(_("AI Remove — Settings"))
         top.configure(bg=ui.BG)
         ui.dark_title(top)
@@ -420,16 +421,17 @@ class Window:
         tk, ui, k = self.tk, self.ui, self.k
         pad = int(16 * k)
         head = tk.Frame(self.top, bg=ui.BG)
-        head.pack(fill="x", padx=pad, pady=(pad, int(4 * k)))
+        head.pack(fill="x", padx=pad, pady=(int(10 * k), int(4 * k)))
         self.label(head, _("Settings"), font=self.f_title, bg=ui.BG).pack(side="left")
+        low = [self.tkfont.Font(root=self.top, font=f).metrics("descent") for f in (self.f_title, self.f_small)]
         self.label(head, f"AI Remove {system.VERSION}", fg=ui.DIM, font=self.f_small, bg=ui.BG).pack(
-            side="left", padx=(int(10 * k), 0), anchor="s")
+            side="left", padx=(int(10 * k), 0), anchor="s", pady=(0, max(0, low[0] - low[1])))  # on one baseline
         where = self.label(self.top, _("Every change is saved at once in {file}", file=system.CONFIG_FILE), fg=ui.DIM,
                            font=self.f_small, bg=ui.BG)
         where.pack(fill="x", padx=pad, pady=(0, int(4 * k)))
         where.bind("<Configure>", lambda e: where.configure(wraplength=max(100, e.width)))
         foot = tk.Frame(self.top, bg=ui.BG)
-        foot.pack(side="bottom", fill="x", padx=pad, pady=(int(8 * k), pad))
+        foot.pack(side="bottom", fill="x", padx=pad, pady=int(14 * k))
         self.button(foot, _("Close"), self.close, small=False).pack(side="right")
         self.refresh_btn = self.button(foot, _("Look again"), self.refresh, small=False, icon="refresh")
         self.refresh_btn.pack(side="right", padx=(0, int(8 * k)))
@@ -459,31 +461,32 @@ class Window:
     def section(self, title):
         ui, k = self.ui, self.k
         self.label(self.inner, title.upper(), fg=ui.DIM, font=self.f_head, bg=ui.BG).pack(
-            fill="x", pady=(int(14 * k), int(5 * k)))
+            fill="x", pady=int(10 * k))
 
     def card(self):
         tk, ui, k = self.tk, self.ui, self.k
-        outer = tk.Frame(self.inner, bg=ui.LINE)
-        outer.pack(fill="x", pady=(0, int(8 * k)))
-        c = tk.Frame(outer, bg=ui.CARD)
-        c.pack(fill="both", padx=1, pady=1)
+        c = tk.Frame(self.inner, bg=ui.CARD)
+        c.pack(fill="x", pady=(0, int(10 * k)))
         box = tk.Frame(c, bg=ui.CARD)
-        box.pack(fill="x", padx=int(12 * k), pady=int(10 * k))
+        box.pack(fill="x", padx=int(16 * k), pady=(int(10 * k), int(12 * k)))
+        box.columnconfigure(0, minsize=int(120 * k))
         box.columnconfigure(1, weight=1)
+        ui.Corners(c, k, 6)
         return box
 
     def row(self, box, r, name, value, note="", note_fg=None, buttons=()):
         tk, ui, k = self.tk, self.ui, self.k
-        self.label(box, name, fg=ui.DIM, font=self.f_small).grid(row=r, column=0, sticky="nw", padx=(0, int(12 * k)),
-                                                                  pady=int(3 * k))
+        self.label(box, name, fg=ui.DIM, font=self.f_small).grid(row=r, column=0, sticky="nw", padx=(0, int(16 * k)),
+                                                                  pady=int(7 * k))
         cell = tk.Frame(box, bg=ui.CARD)
-        cell.grid(row=r, column=1, sticky="ew", pady=int(3 * k))
+        cell.grid(row=r, column=1, sticky="ew", pady=int(7 * k))
         width = max(200, self.canvas.winfo_width() - int(330 * k)) if self.canvas.winfo_width() > 1 else int(380 * k)
         self.label(cell, value, wrap=width).pack(fill="x")
         if note:
-            self.label(cell, note, fg=note_fg or ui.DIM, font=self.f_small, wrap=width).pack(fill="x")
+            self.label(cell, note, fg=note_fg or ui.DIM, font=self.f_small, wrap=width).pack(fill="x",
+                                                                                              pady=(int(2 * k), 0))
         bf = tk.Frame(box, bg=ui.CARD)
-        bf.grid(row=r, column=2, sticky="ne", pady=int(2 * k))
+        bf.grid(row=r, column=2, sticky="ne", pady=int(6 * k))
         for text, cmd, *key in buttons:
             self.button(bf, text, cmd, key=key[0] if key else None).pack(side="left", padx=(int(4 * k), 0))
         return cell
@@ -506,8 +509,11 @@ class Window:
         title = tk.Frame(box, bg=ui.CARD)
         title.grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, int(6 * k)))
         self.label(title, h.name, font=self.f_bold).pack(side="left")
+        def says(state, fg):
+            ui.IconLabel(title, "dot", k, px=8, gap=8, text=state, fg=fg, bg=ui.CARD, font=self.f_small).pack(
+                side="left", padx=(int(8 * k), 0))
         if a is None:
-            self.label(title, _("looking…"), fg=ui.DIM, font=self.f_small).pack(side="left", padx=(int(10 * k), 0))
+            says(_("looking…"), ui.DIM)
             return
         if not a["app"] and not a["running"]:
             state, fg = _("not found on this computer"), ui.WARN
@@ -517,8 +523,7 @@ class Window:
             state, fg = _("open · does not answer on port {port}", port=a["port"]), ui.WARN
         else:
             state, fg = _("closed"), ui.DIM
-        ui.IconLabel(title, "dot", k, px=8, gap=8, text=state, fg=fg, bg=ui.CARD, font=self.f_small).pack(
-            side="left", padx=(int(10 * k), 0))
+        says(state, fg)
         busy = h.key in self.busy
         # the program and the command line
         how = a["app_how"]
@@ -566,7 +571,7 @@ class Window:
             b.configure(state="disabled", text=_("Setting up…"))
         self.label(act, _("the control port's variable, AI Remove as the external editor and {key}, as the "
                           "installer does", key=key), fg=ui.DIM, font=self.f_small,
-                   wrap=int(420 * k)).pack(side="left", padx=(int(10 * k), 0))
+                   wrap=int(420 * k)).pack(side="left", padx=(int(12 * k), 0))
         if h.key in self.notes:
             text, fg = self.notes[h.key]
             self.label(box, text, fg=fg, font=self.f_small, wrap=int(620 * k)).grid(
@@ -692,7 +697,14 @@ class Window:
 
     def refresh(self):
         self.status.configure(text=_("Looking for the apps and the models…"))
+        self.refresh_btn.configure(state="disabled")  # until it has looked (idle)
         self.jobs.put(("refresh", ()))
+
+    def idle(self, text="", fg=None):
+        """Nothing being done any more: what the status line says then."""
+        self.busy.clear()
+        self.status.configure(text=text, **({"fg": fg} if fg else {}))
+        self.refresh_btn.configure(state="normal")
 
     def worker(self):
         acts = {"program": choose_program, "cli": choose_cli, "folder": look_in, "forget": forget_choice,
@@ -725,8 +737,7 @@ class Window:
                 ev = self.events.get_nowait()
                 if ev[0] == "state":
                     self.apps, self.models, self.mdir = ev[1], ev[2], ev[3]
-                    self.busy.clear()
-                    self.status.configure(text="")
+                    self.idle()
                     self.draw()
                 elif ev[0] == "note":
                     __, key, state, msg, lines = ev
@@ -745,15 +756,13 @@ class Window:
                         except Exception:
                             pass
                 elif ev[0] == "error":
-                    self.busy.clear()
-                    self.status.configure(text=ev[1], fg=self.ui.WARN)
+                    self.idle(ev[1], self.ui.WARN)
         except queue.Empty:
             pass
         except Exception as e:  # one event's error does not stop the window: the next events come on the next round
             import traceback
             traceback.print_exc()
-            self.busy.clear()
-            self.status.configure(text=f"{type(e).__name__}: {e}", fg=self.ui.WARN)
+            self.idle(f"{type(e).__name__}: {e}", self.ui.WARN)
         self.top.after(150, self.pump)
 
     def close(self):

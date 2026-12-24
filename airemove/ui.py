@@ -25,7 +25,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox, font as tkfont
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageTk
+from PIL import Image, ImageDraw
 
 import airemove as A
 import engines
@@ -73,10 +73,11 @@ class App(JobProgress):
         # WM_CLASS "Airemove": the Linux menu entry matches it
         r = self.root = tk.Toplevel(master, class_="airemove") if master is not None else tk.Tk(className="airemove")
         check_fonts(r)  # the symbols in the texts: glyphs()
+        plain_labels(r)
         k = self.k = max(1.0, r.winfo_fpixels("1i") / 96.0)
         self.side_w = int(min(372 * k, max(300 * k, 0.34 * r.winfo_screenwidth())))  # narrower on a narrow screen
-        self.pick_w = self.side_w - int(50 * k)  # the model menu's
-        self.THUMB, self.ROWTHUMB = (self.side_w - int(96 * k)) // 2, int(52 * k)
+        self.pick_w = self.side_w - 2 * int(14 * k)  # the side panel's content, between its margins
+        self.THUMB, self.ROWTHUMB = tile_side(self.pick_w, k), round(48 * k)
         r.title("AI Remove")
         r.configure(bg=BG)
         dark_title(r)
@@ -158,9 +159,10 @@ class App(JobProgress):
             return (f.measure(text) + lbl.winfo_reqwidth() - f.measure(lbl.cget("text")) + int(pad * k)
                     if text or lbl is self.repo_lbl else 0)
         ver, gh_full, gh_short = A.system.VERSION, "GitHub", ""  # without its word GitHub keeps its icon
-        title_w = width(self.title, self.title_text, 12)
-        fixed = self.app_lbl.winfo_reqwidth() + int(18 * k) + (
-            self.open_btn.winfo_reqwidth() if self.open_btn.winfo_manager() else 0)
+        gap = self.title_gap  # before the photo's name
+        title_w = width(self.title, self.title_text, gap)
+        fixed = self.app_lbl.winfo_reqwidth() + int(4 * k) + (
+            self.open_btn.winfo_reqwidth() + int(20 * k) if self.open_btn.winfo_manager() else 0)
         beside = W - self.head_r.winfo_reqwidth() - int(14 * k)  # the photo's row with the controls on it
         spare = beside - fixed - width(self.repo_lbl, gh_short, 10) - min(title_w, int(160 * k))
         # back to one row only with room to spare (HEAD_HYSTERESIS, far more than the 1 px a switch can change the
@@ -179,19 +181,19 @@ class App(JobProgress):
                 self.head_r.pack(side="top", anchor="e", pady=(int(8 * k), 0))
         room = (beside if one_row else W) - fixed
         mode_w = width(self.mode_lbl, self.mode_text, 8)
-        if room >= title_w + width(self.version_lbl, ver, 6) + width(self.repo_lbl, gh_full, 10) + mode_w:
+        if room >= title_w + width(self.version_lbl, ver, 10) + width(self.repo_lbl, gh_full, 10) + mode_w:
             parts = (ver, gh_full, self.mode_text)
-        elif room >= title_w + width(self.version_lbl, ver, 6) + width(self.repo_lbl, gh_full, 10):
+        elif room >= title_w + width(self.version_lbl, ver, 10) + width(self.repo_lbl, gh_full, 10):
             parts = (ver, gh_full, "")
-        elif room >= title_w + width(self.version_lbl, ver, 6) + width(self.repo_lbl, gh_short, 10):
+        elif room >= title_w + width(self.version_lbl, ver, 10) + width(self.repo_lbl, gh_short, 10):
             parts = (ver, gh_short, "")
         else:
             parts = ("", gh_short, "")
         self.version_lbl.configure(text=parts[0])
         self.repo_lbl.configure(text=parts[1])
         self.mode_lbl.configure(text=parts[2])
-        left = (room - width(self.version_lbl, parts[0], 6) - width(self.repo_lbl, parts[1], 10)
-                - width(self.mode_lbl, parts[2], 8) - int(12 * k))
+        left = (room - width(self.version_lbl, parts[0], 10) - width(self.repo_lbl, parts[1], 10)
+                - width(self.mode_lbl, parts[2], 8) - int(gap * k))
         self.title.configure(text=elide(self.title_text, tkfont.Font(font=self.title.cget("font")), left))
 
     def fit_status(self):
@@ -205,23 +207,18 @@ class App(JobProgress):
                 self.hint_lbl.pack_forget()
 
     def section(self, parent, title, expand=False):
-        """A titled card of the side panel; returns (title label, inner frame)."""
+        """A titled group of the side panel; returns (title label, inner frame)."""
         hdr = tk.Label(parent, text=title.upper(), font=self.f_head, fg=DIM, bg=SIDE, anchor="w")
-        hdr.pack(fill="x", pady=(int(14 * self.k), int(6 * self.k)))
-        card = tk.Frame(parent, bg=CARD, highlightthickness=1, highlightbackground=LINE)
-        card.pack(fill="both" if expand else "x", expand=expand)
-        inner = tk.Frame(card, bg=CARD)
-        inner.pack(fill="both", expand=expand, padx=int(10 * self.k), pady=int(10 * self.k))
+        hdr.pack(fill="x", pady=(int(24 * self.k), int(9 * self.k)))
+        inner = tk.Frame(parent, bg=SIDE)
+        inner.pack(fill="both" if expand else "x", expand=expand)
         return hdr, inner
 
     def _build(self):
         r, k = self.root, self.k
         self.f_txt, self.f_small = self.font(10), self.font(9)
         self.f_head, self.f_bold = self.font(8, True), self.font(10, True)
-        st = ttk.Style(r)
-        st.theme_use("clam")
-        st.configure("AI.Horizontal.TProgressbar", troughcolor=BG, background=ACCENT, bordercolor=BG,
-                     lightcolor=ACCENT, darkcolor=ACCENT, thickness=max(3, int(3 * k)))
+        ttk.Style(r).theme_use("clam")  # the theme whose colours can be set, for the scrollbars
         r.configure(bg=BG)
         # small enough for a laptop at 125-150 %: the side panel scrolls (Panel), the header takes two rows (fit_header)
         r.minsize(min(int(840 * k), int(0.95 * r.winfo_screenwidth())),
@@ -230,11 +227,11 @@ class App(JobProgress):
         # --- status bar (bottom): progress, status, hint for the active tool
         sbar = tk.Frame(r, bg=BG)
         sbar.pack(side="bottom", fill="x")
-        self.bar = ttk.Progressbar(sbar, mode="determinate", maximum=1000, value=0,
-                                   style="AI.Horizontal.TProgressbar")
+        self.bar = Progress(sbar, k, BG)
         self.bar.pack(fill="x")
-        row = self.status_row = tk.Frame(sbar, bg=BG)
-        row.pack(fill="x", padx=int(16 * k), pady=(int(5 * k), int(8 * k)))
+        row = self.status_row = tk.Frame(sbar, bg=BG, height=int(49 * k))  # as tall with Stop as without
+        row.pack(fill="x", padx=int(16 * k))
+        row.pack_propagate(False)
         # shown while something is generated: the first variant may be the one, no need to wait for the others
         self.stop_btn = self.button(row, _("Stop") + "  (Esc)", self.stop_jobs, small=True, icon="stop")
         self.status = tk.Label(row, text="", font=self.f_small, fg=DIM, bg=BG)
@@ -251,7 +248,7 @@ class App(JobProgress):
         side.pack_propagate(False)
         # Save and Close at the bottom, always in sight; the rest scrolls when the window is too short for it
         foot = tk.Frame(side, bg=SIDE)
-        foot.pack(side="bottom", fill="x", padx=int(14 * k), pady=(int(10 * k), int(14 * k)))
+        foot.pack(side="bottom", fill="x", padx=int(14 * k), pady=(int(10 * k), int(12 * k)))
         self.panel = Panel(side, k, SIDE)
         self.panel.pack(fill="both", expand=True)
         sp = tk.Frame(self.panel.inner, bg=SIDE)
@@ -260,101 +257,98 @@ class App(JobProgress):
         # Remove, Fill or Reflections, on top as in the panel: each tab its models (TABS); a tab with one model shows
         # it on the model's line, with no menu
         self.tabs = Tabs(sp, self, {tab: _(title) for tab, (title, __) in TABS.items()}, self.set_tab)
-        self.tabs.pack(fill="x", pady=(int(10 * k), 0))
+        self.tabs.pack(fill="x", pady=(int(8 * k), 0))
         self.tab, self.tab_btns = None, self.tabs.btns
         _hdr, sel = self.section(sp, _("Selection"))
-        seg = tk.Frame(sel, bg=LINE)
+        seg = tk.Frame(sel, bg=SIDE)
         seg.pack(fill="x")
         self.tool_btns = {}
         for i, (name, text, icon_) in enumerate((("sam", _("SAM click"), "click"), ("brush", _("Brush"), "brush"),
                                                  ("erase", _("Eraser"), "eraser"))):
             b = self.button(seg, text, lambda n=name: self.set_tool(n), small=True, icon=icon_, padx=8, gap=6)
-            b.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 1, 0))
-            seg.columnconfigure(i, weight=1)
+            b.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else round(2 * k), 0))
+            seg.columnconfigure(i, weight=1, uniform="tool")
             self.tool_btns[name] = b
         # Describe: every instance of what is typed (SAM 3's detector), each its own object in the selection
-        drow = tk.Frame(sel, bg=CARD)
-        drow.pack(fill="x", pady=(int(8 * k), 0))
-        self.describe_entry = HintEntry(drow, _("Describe, in English: people, car, sign…"), font=self.f_txt, bg=BTN,
-                                        fg=FG, insertbackground=FG, relief="flat", highlightthickness=1,
-                                        highlightbackground=LINE, highlightcolor=ACCENT, disabledbackground=CARD,
-                                        disabledforeground=OFF)
-        self.describe_entry.pack(side="left", fill="x", expand=True, ipady=int(4 * k))
+        drow = tk.Frame(sel, bg=SIDE)
+        drow.pack(fill="x", pady=(int(10 * k), 0))
+        self.describe_entry = HintEntry(drow, _("Describe, in English: people, car, sign…"), self.f_txt, k)
+        self.describe_entry.pack(side="left", fill="x", expand=True)
         self.describe_entry.bind("<Return>", lambda e: (self.describe(), "break")[1])  # not "Remove selection"
-        self.describe_btn = self.button(drow, _("Select all"), self.describe, small=True)
+        self.describe_btn = self.button(drow, _("Select all"), self.describe, small=True, height=30)
         self.describe_btn.pack(side="left", padx=(int(6 * k), 0))
-        srow = tk.Frame(sel, bg=CARD)
+        srow = tk.Frame(sel, bg=SIDE)
         srow.pack(fill="x", pady=(int(10 * k), 0))
-        tk.Label(srow, text=_("Size"), font=self.f_small, fg=DIM, bg=CARD).pack(side="left")
-        self.size_lbl = tk.Label(srow, text="", font=self.f_small, fg=FG, bg=CARD, width=6, anchor="e")
+        tk.Label(srow, text=_("Size"), font=self.f_small, fg=DIM, bg=SIDE).pack(side="left")
+        self.size_lbl = tk.Label(srow, text="", font=self.f_small, fg=FG, bg=SIDE, width=6, anchor="e")
         self.size_lbl.pack(side="right")
         self.size_scale = Slider(srow, k, command=self.on_size_scale)
-        self.size_scale.pack(side="left", fill="x", expand=True, padx=int(8 * k))
-        urow = tk.Frame(sel, bg=CARD)
+        self.size_scale.pack(side="left", fill="x", expand=True, padx=(int(18 * k), int(8 * k)))
+        urow = tk.Frame(sel, bg=SIDE)
         urow.pack(fill="x", pady=(int(10 * k), 0))
         self.undo_btn = self.button(urow, _("Undo"), self.undo, small=True, icon="undo")
-        self.undo_btn.pack(side="left", fill="x", expand=True)
+        self.undo_btn.grid(row=0, column=0, sticky="ew", padx=(0, int(3 * k)))
         self.clear_btn = self.button(urow, _("Clear"), self.clear, small=True)
-        self.clear_btn.pack(side="left", fill="x", expand=True, padx=(int(6 * k), 0))
+        self.clear_btn.grid(row=0, column=1, sticky="ew", padx=(int(3 * k), 0))
+        for c in (0, 1):
+            urow.columnconfigure(c, weight=1, uniform="half")
         self.shadow_btn = None
         self.shadow_wait, self.shadow_found, self.shadow_next = 0, [], None
         # SAM 3 (Describe "shadow") or OSOR installed: they find the objects' shadows (and reflections)
         if self.s.shadow_model() or engines.installed("sam3"):
             self.shadow_btn = self.button(sel, _("Include the shadow"), self.include_shadow, small=True, icon="shadow")
             self.shadow_btn.configure(state="disabled")
-            self.shadow_btn.pack(fill="x", pady=(int(6 * k), 0))
+            self.shadow_btn.pack(fill="x", pady=(int(10 * k), 0))
 
         _hdr, gen = self.section(sp, _("Generate"))
-        mrow = self.mrow = tk.Frame(gen, bg=CARD)
+        mrow = self.mrow = tk.Frame(gen, bg=SIDE)
         mrow.pack(fill="x")
-        self.model_lbl = tk.Label(mrow, text=_("Model"), font=self.f_small, fg=DIM, bg=CARD)
+        self.model_lbl = tk.Label(mrow, text=_("Model"), font=self.f_small, fg=DIM, bg=SIDE)
         self.model_lbl.pack(side="left")
         # what the model is good at: one click away (the menu itself says it in a few words)
-        self.info_btn = IconLabel(mrow, "info", k, text=_("What it does"), font=self.f_small, fg=DIM, bg=CARD,
+        self.info_btn = IconLabel(mrow, "info", k, text=_("What it does"), font=self.f_small, fg=DIM, bg=SIDE,
                                   cursor="hand2")
         self.info_btn.pack(side="right")
         self.info_btn.bind("<Button-1>", lambda e: self.toggle_model_info())
         self.model_var = tk.StringVar()
         self.picker = ModelPicker(gen, self, self.model_var)
-        self.picker.pack(fill="x", pady=(int(3 * k), 0))
-        wrap = self.side_w - int(56 * k)
-        self.model_info = tk.Label(gen, font=self.f_small, fg=DIM, bg=CARD, justify="left", anchor="w",
+        self.picker.pack(fill="x", pady=(int(10 * k), 0))
+        wrap = self.pick_w
+        self.model_info = tk.Label(gen, font=self.f_small, fg=DIM, bg=SIDE, justify="left", anchor="w",
                                    wraplength=wrap)
-        self.info_pad = tk.Frame(gen, bg=CARD, height=int(10 * k))  # the gap when the description is hidden
+        self.info_pad = tk.Frame(gen, bg=SIDE, height=int(10 * k))  # the gap when the description is hidden
         self.show_info = bool(A.setting("model_info", False))
         self.place_model_info()
         self.model_var.trace_add("write", lambda *a: self.on_model_change())  # any change, also from code
         # what the field is for depends on the model (apply_prompt_mode): the label says it
-        self.prompt_lbl = tk.Label(gen, text="", font=self.f_small, fg=DIM, bg=CARD, anchor="w", justify="left",
+        self.prompt_lbl = tk.Label(gen, text="", font=self.f_small, fg=DIM, bg=SIDE, anchor="w", justify="left",
                                    wraplength=wrap)
         self.prompt_lbl.pack(fill="x")
-        self.prompt = HintEntry(gen, "", font=self.f_txt, bg=BTN, fg=FG, insertbackground=FG, relief="flat",
-                                highlightthickness=1, highlightbackground=LINE, highlightcolor=ACCENT,
-                                disabledbackground=CARD, disabledforeground=OFF)
-        self.prompt.pack(fill="x", pady=(int(3 * k), int(10 * k)), ipady=int(5 * k))
+        self.prompt = HintEntry(gen, "", self.f_txt, k)
+        self.prompt.pack(fill="x", pady=int(10 * k))
         # Qwen-Image: what it recognised in the removal shown, which a name in the field corrects
-        self.prompt_note = tk.Label(gen, text="", font=self.f_small, fg=DIM, bg=CARD, anchor="w", justify="left",
+        self.prompt_note = tk.Label(gen, text="", font=self.f_small, fg=DIM, bg=SIDE, anchor="w", justify="left",
                                     wraplength=wrap)
-        vrow = self.vrow = tk.Frame(gen, bg=CARD)
+        vrow = self.vrow = tk.Frame(gen, bg=SIDE)
         vrow.pack(fill="x")
-        tk.Label(vrow, text=_("Variants"), font=self.f_small, fg=DIM, bg=CARD).pack(side="left")
+        tk.Label(vrow, text=_("Variants"), font=self.f_small, fg=DIM, bg=SIDE).pack(side="left")
         self.count = Stepper(vrow, int(A.setting("variants", self.args.variants or 2)), 1, 8, self,
                              on_change=lambda: (self.update_more(), self.n_variants()))  # remembered at once
         self.count.pack(side="right")
         self.gen_btn = self.button(gen, _("Remove selection"), self.remove_selection, kind="accent", key="return")
         self.gen_btn.configure(state="disabled", font=self.f_bold)
-        self.gen_btn.pack(fill="x", pady=(int(12 * k), 0))
+        self.gen_btn.pack(fill="x", pady=(int(10 * k), 0))
         # the selection as its parts (airemove.split_selection), each a removal that waits: a model for each, then
         # "Generate" (more_btn); "Remove selection" does the same at once, with the model above for all of them
         self.split_btn = self.button(gen, _("Split into parts: a model for each"), self.split_selection, small=True,
                                      icon="split")
         self.split_btn.configure(state="disabled")
-        self.split_btn.pack(fill="x", pady=(int(6 * k), 0))
+        self.split_btn.pack(fill="x", pady=(int(10 * k), 0))
         # the same settings, for the removal shown in the panel: its first variants ("Generate", a part that waits),
         # or variants of another model, another text, added to the ones it has (its selection stays as it was)
         self.more_btn = self.button(gen, "", self.more, small=True)
         self.more_btn.configure(state="disabled")
-        self.more_btn.pack(fill="x", pady=(int(6 * k), 0))
+        self.more_btn.pack(fill="x", pady=(int(10 * k), 0))
         # every part still waiting, in their order, with the model above (shown when two or more wait)
         self.all_btn = self.button(gen, "", self.generate_waiting, small=True, icon="play")
         self.sam_off = False  # SAM 3 is not installed or did not start (on_no_sam)
@@ -363,27 +357,28 @@ class App(JobProgress):
         self.refresh_models()
 
         self.rows_hdr, rows = self.section(sp, _("Removals"))
-        self.rows = Scroll(rows, height=int((self.ROWTHUMB + 16 * k) * 3), width=self.side_w - int(60 * k), k=k)
+        self.rows = Scroll(rows, height=int(60 * k), width=self.pick_w, k=k, bg=SIDE)
         self.rows.pack(fill="x")
-        self.rows_empty = tk.Label(self.rows.inner, font=self.f_small, fg=DIM, bg=CARD, justify="left",
+        self.rows_empty = tk.Label(self.rows.inner, font=self.f_small, fg=DIM, bg=SIDE, justify="left",
                                    text=_("None yet: select something on the photo\nand press \"Remove selection\"."))
-        self.rows_empty.pack(anchor="w", pady=4)
+        self.rows_empty.pack(anchor="w")
         self.fit_rows()
 
         self.var_title, vars_ = self.section(sp, _("Variants"), expand=True)
-        self.vars = Scroll(vars_, height=int(200 * k), width=self.side_w - int(60 * k), k=k)
+        self.vars = Scroll(vars_, height=int(200 * k), width=self.pick_w, k=k, bg=SIDE)
         self.vars.pack(fill="both", expand=True)
+        self.var_group = [(w, w.pack_info()) for w in (self.var_title, vars_)]  # there while a removal is shown
         # a reflection removal: how much of the reflection goes (Session.set_strength), shown while it is dragged
-        self.str_row = tk.Frame(vars_, bg=CARD)
-        tk.Label(self.str_row, text=_("Strength"), font=self.f_small, fg=DIM, bg=CARD).pack(side="left")
-        self.str_lbl = tk.Label(self.str_row, text="", font=self.f_small, fg=FG, bg=CARD, width=6, anchor="e")
+        self.str_row = tk.Frame(vars_, bg=SIDE)
+        tk.Label(self.str_row, text=_("Strength"), font=self.f_small, fg=DIM, bg=SIDE).pack(side="left")
+        self.str_lbl = tk.Label(self.str_row, text="", font=self.f_small, fg=FG, bg=SIDE, width=6, anchor="e")
         self.str_lbl.pack(side="right")
         self.str_scale = Slider(self.str_row, k, to=round(100 * engines.mf.REFLECTION_MAX), command=self.on_strength)
         self.str_scale.pack(side="left", fill="x", expand=True, padx=int(8 * k))
         self.str_scale.bind("<ButtonRelease-1>", lambda e: self.strength_done(), add="+")
         self.str_job = None
-        vb = tk.Frame(vars_, bg=CARD)
-        vb.pack(fill="x", pady=(int(8 * k), 0))
+        vb = tk.Frame(vars_, bg=SIDE)
+        vb.pack(fill="x", pady=(int(10 * k), 0))
         self.vb = vb
         # a long removal's variants are drawn smaller than the photo: the chosen one redrawn at its resolution
         self.hd_btn = self.button(vb, _("Full detail"), self.full_detail, small=True, icon="detail")
@@ -393,9 +388,10 @@ class App(JobProgress):
         self.del_btn.configure(state="disabled")
         self.del_btn.pack(side="left", fill="x", expand=True, padx=(int(6 * k), 0))
         # what "Full detail" would do for the removal shown, or why it does not apply to it (refine_note)
-        self.hd_note = tk.Label(vars_, text="", font=self.f_small, fg=DIM, bg=CARD, anchor="w", justify="left",
-                                wraplength=self.side_w - int(56 * k))
-        self.hd_note.pack(fill="x", pady=(int(5 * k), 0))
+        self.hd_note = tk.Label(vars_, text="", font=self.f_small, fg=DIM, bg=SIDE, anchor="w", justify="left",
+                                wraplength=wrap)
+        self.hd_note.pack(fill="x", pady=(int(10 * k), 0))
+        self.fill_tiles()
 
         self.save_btn = self.button(foot, self.save_label(), self.save)
         self.save_btn.configure(state="disabled", font=self.f_bold)
@@ -417,13 +413,13 @@ class App(JobProgress):
         head = self.head_l
         self.app_lbl = tk.Label(head, text="AI Remove", font=self.font(13, True), fg=FG, bg=BG)
         self.app_lbl.pack(side="left")
-        # the version, quiet, on the title's baseline: what the user reports and compares with the releases page
+        # the version, quiet: what the user reports and compares with the releases page
         self.version_lbl = tk.Label(head, text=A.system.VERSION, font=self.f_small, fg=DIM, bg=BG)
-        self.version_lbl.pack(side="left", anchor="s", padx=(int(6 * k), 0), pady=(0, int(2 * k)))
+        self.version_lbl.pack(side="left", padx=(int(10 * k), 0))
         # where AI Remove lives: the code, the releases and where to report a problem
         repo = self.repo_lbl = IconLabel(head, "info", k, text="GitHub", font=self.f_small, fg=DIM, bg=BG,
                                          cursor="hand2")
-        repo.pack(side="left", anchor="s", padx=(int(10 * k), 0), pady=(0, int(2 * k)))
+        repo.pack(side="left", padx=(int(10 * k), 0))
         repo.bind("<Enter>", lambda e: repo.configure(fg=FG))
         repo.bind("<Leave>", lambda e: repo.configure(fg=DIM))
         repo.bind("<Button-1>", lambda e: (webbrowser.open(f"https://github.com/{A.system.REPO}"), self.status.configure(
@@ -431,19 +427,20 @@ class App(JobProgress):
         # another photo, from anywhere: AI Remove opens again on it (A.reopen), on its own or as LightCraft's photo
         self.open_btn = self.button(head, _("Open photo…"), self.open_other, small=True)
         if self.s.standalone:  # opened from LightCraft, the photo is LightCraft's: another one is chosen there
-            self.open_btn.pack(side="left", padx=(int(14 * k), 0))
-        self.title = tk.Label(head, text="", font=self.font(13), fg=DIM, bg=BG)  # FG once it is read (on_base)
-        self.title.pack(side="left", padx=(int(12 * k), 0))
+            self.open_btn.pack(side="left", padx=(int(20 * k), 0))
+        self.title = tk.Label(head, text="", font=self.font(13, True), fg=DIM, bg=BG)  # FG once it is read (on_base)
+        self.title_gap = 10 if self.s.standalone else 26
+        self.title.pack(side="left", padx=(int(self.title_gap * k), 0))
         self.mode_lbl = tk.Label(head, text="", font=self.f_small, fg=DIM, bg=BG)  # a photo opened on its own says so
-        self.mode_lbl.pack(side="left", anchor="s", padx=(int(8 * k), 0), pady=(0, int(2 * k)))
+        self.mode_lbl.pack(side="left", padx=(int(8 * k), 0))
         self.title_text = self.mode_text = ""
         # the view controls: the original held down, the zoom, and the window's language, last
         head = self.head_r
         self.orig_btn = self.button(head, _("Original"), None, small=True, icon="original")
-        self.orig_btn.pack(side="left", padx=(0, int(14 * k)))
+        self.orig_btn.pack(side="left", padx=(0, int(22 * k)))
         self.orig_btn.bind("<ButtonPress-1>", lambda e: self.set_original(True), add="+")
         self.orig_btn.bind("<ButtonRelease-1>", lambda e: self.set_original(False), add="+")
-        self.button(head, _("Fit"), self.zsel_reset, small=True).pack(side="left", padx=(0, int(6 * k)))
+        self.button(head, _("Fit"), self.zsel_reset, small=True).pack(side="left", padx=(0, int(10 * k)))
         self.button(head, "", lambda: self.zsel.zoom(0.8), small=True, icon="minus").pack(side="left")
         self.zoom_lbl = tk.Label(head, text=_("Fit"), font=self.f_small, fg=DIM, bg=BG, width=7)
         self.zoom_lbl.pack(side="left")
@@ -452,10 +449,10 @@ class App(JobProgress):
         chosen = A.setting("language", "auto")
         self.lang_code = tk.StringVar(value=chosen if chosen in i18n.LANGUAGES else "auto")
         self.lang_btn = self.button(head, i18n.language().upper(), self.show_lang_menu, small=True, key="chevron")
-        self.lang_btn.pack(side="left", padx=(int(14 * k), 0))
+        self.lang_btn.pack(side="left", padx=(int(22 * k), 0))
         # AI Remove's settings (settings.py): the apps' programs, ports and set-up, the models' folders
         self.settings_btn = self.button(head, "", self.open_settings, small=True, icon="settings")
-        self.settings_btn.pack(side="left", padx=(int(6 * k), 0))
+        self.settings_btn.pack(side="left", padx=(int(10 * k), 0))
         self.settings_btn.bind("<Enter>", lambda e: self.status.configure(
             text=_("Settings: where LightCraft, Chromaforge and the models are; the apps' set-up")), add="+")
         self.lang_menu = tk.Menu(r, tearoff=0, bg=CARD, fg=FG, activebackground=BTN_HI, activeforeground=FG,
@@ -474,8 +471,7 @@ class App(JobProgress):
         self.lang_menu.add_command(label=_("Settings…"), command=self.open_settings)
         self.head.bind("<Configure>", lambda e: self.fit_header())
         self.canvas_sel = tk.Canvas(left, bg=CANVAS, highlightthickness=0, cursor="crosshair")
-        self.canvas_sel.pack(fill="both", expand=True, pady=(0, int(10 * k)))
-        self.canvas_sel.create_text(10, 10, text=_("Preparing the photo…"), fill=DIM, font=self.f_txt, tags="msg")
+        self.canvas_sel.pack(fill="both", expand=True)
         self.zsel = ZoomView(self.canvas_sel, self.on_zoom)
         c = self.canvas_sel
         c.bind("<Configure>", self.on_canvas_resize)
@@ -539,7 +535,18 @@ class App(JobProgress):
         if self.zsel.img is not None:
             self.zsel.render()
         else:
-            self.canvas_sel.coords("msg", e.width / 2, e.height / 2)
+            self.draw_wait(e.width, e.height)
+
+    def draw_wait(self, w, h):
+        """Until the photo is there: the raccoon, as big as there is room for, and a line under it."""
+        c, k = self.canvas_sel, self.k
+        c.delete("msg")
+        px = int(min(340 * k, 0.45 * h, 0.8 * w)) // 20 * 20  # in steps: a picture for each, while the window is resized
+        im = uiicons.raccoon(c, px) if px >= 60 * k else None
+        if im is not None:
+            c.create_image(w // 2, int(h / 2 - 0.17 * px), image=im, tags="msg")
+        c.create_text(w // 2, h // 2 if im is None else int(h / 2 + 0.33 * px + 38 * k), text=_("Preparing the photo…"),
+                      fill=DIM, font=self.f_txt, tags="msg")
 
     def zsel_reset(self):
         self.zsel.reset()
@@ -575,7 +582,7 @@ class App(JobProgress):
         if len(keys) > 1:
             self.model_lbl.configure(text=_("Model"), fg=DIM)
             if not self.picker.winfo_manager():
-                self.picker.pack(fill="x", pady=(int(3 * self.k), 0), after=self.mrow)
+                self.picker.pack(fill="x", pady=(int(10 * self.k), 0), after=self.mrow)
         else:
             name, __, t = self.model_meta[model]
             self.model_lbl.configure(text=f"{name} · {t}", fg=FG)
@@ -661,7 +668,7 @@ class App(JobProgress):
         if mode:  # a model that reads no text (LaMa, RORem): no field
             if not self.prompt.winfo_manager():
                 self.prompt_lbl.pack(fill="x", before=self.vrow)
-                self.prompt.pack(fill="x", pady=(int(3 * self.k), int(10 * self.k)), ipady=int(5 * self.k),
+                self.prompt.pack(fill="x", pady=int(10 * self.k),
                                  before=self.vrow)
         else:
             self.prompt_lbl.pack_forget()
@@ -676,7 +683,7 @@ class App(JobProgress):
                 if self.prompt_mode == "name" and what and self.prompt.winfo_manager() else "")
         self.prompt_note.configure(text=text)
         if text:
-            self.prompt_note.pack(after=self.prompt, fill="x", pady=(0, int(10 * self.k)))
+            self.prompt_note.pack(after=self.prompt.box, fill="x", pady=(0, int(10 * self.k)))
         else:
             self.prompt_note.pack_forget()
 
@@ -719,13 +726,13 @@ class App(JobProgress):
                           model=_(MODEL_NAMES[m]))
             b.configure(text=text, icon=mark, state="normal" if on else "disabled")
             if not b.winfo_manager():
-                b.pack(fill="x", pady=(int(6 * self.k), 0),
+                b.pack(fill="x", pady=(int(10 * self.k), 0),
                        after=self.split_btn if self.split_btn.winfo_manager() else self.gen_btn)
         rest = self.waiting_for(m)
         if len(rest) >= 2 and not self.writing:
             self.all_btn.configure(text=_("Generate all {n} waiting with {model}", n=len(rest),
                                           model=_(MODEL_NAMES[m])))
-            self.all_btn.pack(fill="x", pady=(int(6 * self.k), 0), after=b if b.winfo_manager() else
+            self.all_btn.pack(fill="x", pady=(int(10 * self.k), 0), after=b if b.winfo_manager() else
                               self.split_btn if self.split_btn.winfo_manager() else self.gen_btn)
         else:
             self.all_btn.pack_forget()
@@ -741,7 +748,7 @@ class App(JobProgress):
             whole and (self.busy or any(x.reflects() for x in self.s.removals if not x.deleted)))
         step = next_step(act, waiting, str(self.save_btn["state"]) == "normal" and self.dng_dirty, self.busy)
         for b, mine in ((self.gen_btn, "act"), (self.more_btn, "part"), (self.save_btn, "save")):
-            b.look("accent" if step == mine else "grey")
+            b.look("accent" if step == mine else "grey", 38 if step == mine or b is not self.more_btn else 28)
         self.more_btn.configure(font=self.f_bold if step == "part" else self.f_small)
 
     def waiting(self, r):
@@ -836,7 +843,7 @@ class App(JobProgress):
         if reflect or draw:  # parts are for removing only: not in Fill nor Reflections
             self.split_btn.pack_forget()
         elif not self.split_btn.winfo_manager():
-            self.split_btn.pack(fill="x", pady=(int(6 * self.k), 0), after=self.gen_btn)
+            self.split_btn.pack(fill="x", pady=(int(10 * self.k), 0), after=self.gen_btn)
         self.undo_btn.configure(state="normal" if self.sel.history else "disabled")
         self.clear_btn.configure(state="normal" if self.sel.ops else "disabled")
         self.save_btn.configure(state="normal" if (ready and self.s.can_save()) else "disabled",
@@ -1438,9 +1445,15 @@ class App(JobProgress):
             if len(ys) == 0:
                 continue
             x, y = self.zsel.to_canvas(xs.mean() * 4, ys.min() * 4)
-            col = ACCENT if r is self.cur else WARN if self.waiting(r) else "#f0f0f0"
-            c.create_text(x + 1, y - 9, text=f"#{r.id}", fill="#000000", font=self.font(11, True), tags="labels")
-            c.create_text(x, y - 10, text=f"#{r.id}", fill=col, font=self.font(11, True), tags="labels")
+            col = ACCENT if r is self.cur else WARN if self.waiting(r) else FG
+            t = c.create_text(0, 0, text=f"#{r.id}", fill=col, font=self.f_small, tags="labels")
+            x0, y0, x1, y1 = c.bbox(t)
+            w, h = x1 - x0 + round(10 * self.k), y1 - y0 + round(4 * self.k)  # its small dark box
+            y = max(y - h / 2 - round(3 * self.k), min(h / 2 + 2, y + h))  # in sight at the photo's top edge too
+            c.create_image(x, y, image=uiicons.kept(c, ("tag", w, h), lambda: uiicons.box(w, h, round(4 * self.k), BG)),
+                           tags="labels")
+            c.coords(t, x, y)
+            c.tag_raise(t)
 
     def set_original(self, on):
         if self.show_original != on and hasattr(self, "base_ok"):
@@ -1450,46 +1463,28 @@ class App(JobProgress):
     # ------------------------------------------------------------------------------------------ removals panel
     def add_row(self, r):
         self.rows_empty.pack_forget()
-        k = self.k
-        f = tk.Frame(self.rows.inner, bg=CARD, highlightthickness=2, highlightbackground=CARD, cursor="hand2")
-        f.pack(fill="x", pady=2)
-        blank = ImageTk.PhotoImage(Image.new("RGB", (self.ROWTHUMB, self.ROWTHUMB), (44, 44, 44)))
-        th = tk.Label(f, bg=CARD, image=blank, bd=0)
-        th.image = blank
-        th.pack(side="left", padx=int(4 * k), pady=int(4 * k))
-        txt = tk.Frame(f, bg=CARD)
-        txt.pack(side="left", fill="x", expand=True, padx=int(8 * k))
-        t1 = tk.Label(txt, text=f"#{r.id}", font=self.f_bold, fg=FG, bg=CARD, anchor="w")
-        t1.pack(anchor="w")
-        t2 = tk.Label(txt, text=_("queued…"), font=self.f_small, fg=DIM, bg=CARD, anchor="w")
-        t2.pack(anchor="w")
-        ws = (f, th, txt, t1, t2)
-        for w in ws:
+        row = RemovalRow(self.rows.inner, self, self.ROWTHUMB, f"#{r.id}", _("queued…"))
+        row.pack(fill="x", pady=(0 if not self.row_widgets else int(6 * self.k), 0))
+        for w in row.parts:
             w.bind("<Button-1>", lambda e, r=r: self.select_removal(r))
             w.bind("<Double-Button-1>", lambda e, r=r: self.zoom_to(r))
-            w.bind("<Enter>", lambda e, ws=ws: [x.configure(bg=CARD_HI) for x in ws if x is not ws[1]])
-            w.bind("<Leave>", lambda e, ws=ws: [x.configure(bg=CARD) for x in ws if x is not ws[1]])
-        self.row_widgets[r.id] = (f, th, t1, t2)
+        self.row_widgets[r.id] = row
         self.update_row(r)
         self.fit_rows()
 
     def update_row(self, r):
         if r.id not in self.row_widgets:
             return
-        f, th, t1, t2 = self.row_widgets[r.id]
+        row = self.row_widgets[r.id]
         n = len(r.candidates)
-        t1.configure(text=f"#{r.id}" + (f"  ·  {A.variant_text(r, r.chosen_label())}" if r.chosen is not None else ""))
+        row.name.configure(text=f"#{r.id}" + (f"  ·  {A.variant_text(r, r.chosen_label())}" if r.chosen is not None else ""))
         named = r.mask_name + "  ·  " if r.mask_name else ""  # the mask it was made from, in the panel
-        t2.configure(text=named + _n("{n} variant", "{n} variants", n) if n else
-                     _("waiting: choose a model, then Generate") if self.waiting(r) else
-                     (_("generating…") if self.busy else _("no variants")))
-        if r.chosen is not None:
-            ph = ImageTk.PhotoImage(self.tile_image(r, r.chosen, self.ROWTHUMB, square=True))
-        else:  # every variant deleted
-            ph = ImageTk.PhotoImage(Image.new("RGB", (self.ROWTHUMB, self.ROWTHUMB), (44, 44, 44)))
-        th.configure(image=ph)
-        th.image = ph
-        f.configure(highlightbackground=ACCENT if r is self.cur else CARD)
+        row.note.configure(text=named + _n("{n} variant", "{n} variants", n) if n else
+                           _("waiting: choose a model, then Generate") if self.waiting(r) else
+                           (_("generating…") if self.busy else _("no variants")))
+        # None: not made yet, or every variant deleted
+        row.show(None if r.chosen is None else self.tile_image(r, r.chosen, self.ROWTHUMB, square=True))
+        row.mark(r is self.cur)
 
     def tile_image(self, r, idx, size, square=False):
         return tile_image(self.s, r, idx, size)
@@ -1498,8 +1493,8 @@ class App(JobProgress):
         self.cur = r
         if tab_of(r.kind()) != self.tab:  # its tab, for more variants of its kind
             self.set_tab(tab_of(r.kind()))
-        for rid, (f, *_rest) in self.row_widgets.items():
-            f.configure(highlightbackground=ACCENT if rid == r.id else CARD)
+        for rid, row in self.row_widgets.items():
+            row.mark(rid == r.id)
         self.var_title.configure(text=_("Variants of #{id}", id=r.id).upper())
         self.fill_tiles()
         self.show_strength()
@@ -1512,31 +1507,25 @@ class App(JobProgress):
             w.destroy()
         self.tiles = []
         r = self.cur
+        for w, how in self.var_group:  # its place in the side panel only while a removal is shown
+            if r is None:
+                w.pack_forget()
+            elif not w.winfo_manager():
+                w.pack(**how)
         if r is None:
             return
         if not r.candidates:
             text = (_("Not made yet: choose a model above, then \"Generate #{id}\"", id=r.id) if self.waiting(r) else
                     _("Generating the variants…") if self.busy else
                     glyphs(_("No variants: add some with \"＋ more for #{id}\" under \"Remove selection\"", id=r.id)))
-            tk.Label(self.vars.inner, text=text, font=self.f_small, fg=DIM, bg=CARD, justify="left",
-                     wraplength=self.side_w - int(80 * self.k)).pack(anchor="w")
+            tk.Label(self.vars.inner, text=text, font=self.f_small, fg=DIM, bg=SIDE, justify="left",
+                     wraplength=self.pick_w).pack(anchor="w")
+            self.fit_vars()
             return
-        for c in range(2):
-            self.vars.inner.columnconfigure(c, weight=1)
+        side = self.THUMB - (round(6 * self.k) if len(r.candidates) > 4 else 0)  # beside the scrollbar (fit_vars)
         for i, (label, _im) in enumerate(r.candidates):
-            ph = ImageTk.PhotoImage(self.tile_image(r, i, self.THUMB))
-            on = i == r.chosen
-            f = tk.Frame(self.vars.inner, bg=CARD_HI, highlightthickness=2,
-                         highlightbackground=ACCENT if on else CARD_HI, cursor="hand2")
-            f.grid(row=i // 2, column=i % 2, padx=3, pady=3, sticky="n")
-            lb = tk.Label(f, image=ph, bg=CARD_HI, bd=0)
-            lb.image = ph
-            lb.pack(padx=3, pady=(3, 0))
-            cap = IconLabel(f, "check" if on else None, self.k, gap=4, text=A.variant_text(r, label),
-                            font=self.f_small, fg=ACCENT if on else FG, bg=CARD_HI)
-            cap.pack(pady=(2, 3))
-            f.cap = cap
-            for w in (f, lb, cap):
+            f = VariantTile(self.vars.inner, self, self.tile_image(r, i, side), A.variant_text(r, label), i == r.chosen)
+            for w in f.parts:
                 w.bind("<Button-1>", lambda e, i=i: self.choose(i))
                 w.bind("<Double-Button-1>", lambda e: self.zoom_to(self.cur))
                 w.bind(f"<Button-{RIGHT}>", lambda e, i=i: self.variant_menu(e, i))
@@ -1545,6 +1534,8 @@ class App(JobProgress):
                 w.bind("<Enter>", lambda e, f=f, i=i: self.on_variant_hover(f, i, True))
                 w.bind("<Leave>", lambda e, f=f, i=i: self.on_variant_hover(f, i, False))
             self.tiles.append(f)
+        lay_tiles(self.tiles, self.k)
+        self.fit_vars()
 
     def show_strength(self):
         """The strength slider, for a reflection removal with its result (and where it stands); else hidden."""
@@ -1594,7 +1585,7 @@ class App(JobProgress):
     def on_variant_hover(self, f, i, inside):
         if self.cur is None:
             return
-        f.configure(highlightbackground=ACCENT if i == self.cur.chosen else ("#5a5a5a" if inside else CARD_HI))
+        f.hover(inside)
         if inside:  # what the variant's thumbnail does, where the tools' hint is
             self.hover_hint = self.hint_lbl.cget("text")
             self.hint_lbl.configure(text=_("Click: use this variant  ·  Double-click: zoom to it  ·  Right-click: delete"))
@@ -1633,9 +1624,7 @@ class App(JobProgress):
         r.chosen, r.user_picked = i, True
         A.log(f"#{r.id}: picked {r.chosen_label()}")
         for j, f in enumerate(self.tiles):
-            f.configure(highlightbackground=ACCENT if j == i else CARD_HI)
-            f.cap.icon("check" if j == i else None)
-            f.cap.configure(fg=ACCENT if j == i else FG)
+            f.mark(j == i)
         self.update_row(r)
         self.render_main()
         self.update_buttons()
@@ -1669,8 +1658,17 @@ class App(JobProgress):
         """The removals list as tall as its rows, up to three (then it scrolls): an empty list takes no room from
         the variants."""
         self.rows.inner.update_idletasks()
-        one = self.ROWTHUMB + int(16 * self.k)
-        self.rows.canvas.configure(height=max(int(0.6 * one), min(self.rows.inner.winfo_reqheight(), 3 * one)))
+        three = 3 * (self.ROWTHUMB + int(12 * self.k)) + 2 * int(6 * self.k)
+        self.rows.canvas.configure(height=min(self.rows.inner.winfo_reqheight(), three))
+
+    def fit_vars(self):
+        """The variants' room: as tall as they are, up to two rows of tiles; more than that scroll, and get the height
+        the window has to spare."""
+        self.vars.inner.update_idletasks()
+        need = self.vars.inner.winfo_reqheight()
+        most = need if len(self.tiles) <= 4 else 2 * self.tiles[0].winfo_reqheight() + int(8 * self.k)
+        self.vars.canvas.configure(height=most)
+        self.vars.pack_configure(expand=need > most)
 
     def zoom_to(self, r):
         if r is not None:
@@ -1747,8 +1745,7 @@ class App(JobProgress):
             return
         r.deleted = True
         self.autosave()
-        f = self.row_widgets.pop(r.id)[0]
-        f.destroy()
+        self.row_widgets.pop(r.id).destroy()
         self.fit_rows()
         self.outlines.pop(r.id, None)
         self.comp_key = None
@@ -1758,7 +1755,7 @@ class App(JobProgress):
         else:
             self.var_title.configure(text=_("Variants").upper())
             self.fill_tiles()
-            self.rows_empty.pack(anchor="w", pady=6)
+            self.rows_empty.pack(anchor="w")
             self.fit_rows()
             self.render_main()
         self.update_buttons()
@@ -2308,7 +2305,7 @@ class App(JobProgress):
         self.tell_project_errors()
         live = [r for r in self.s.removals if not r.deleted]
         for rid in [rid for rid in self.row_widgets if not any(x.id == rid for x in live)]:
-            self.row_widgets.pop(rid)[0].destroy()
+            self.row_widgets.pop(rid).destroy()
             self.outlines.pop(rid, None)
         for r in live:
             if r.id in self.row_widgets:
@@ -2318,7 +2315,7 @@ class App(JobProgress):
                 self.outlines[r.id] = (ys, xs)
                 self.add_row(r)
         if not live:
-            self.rows_empty.pack(anchor="w", pady=6)
+            self.rows_empty.pack(anchor="w")
         self.fit_rows()
         self.apply_start()
         sel = self.start.get("selection")

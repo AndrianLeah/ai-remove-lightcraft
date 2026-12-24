@@ -225,6 +225,51 @@ class Panel(tk.Frame):
         self.canvas.configure(scrollregion=(0, 0, w, max(req, h)))
 
 
+CORNERS = ("nw", "ne", "sw", "se")
+
+
+class Corners:
+    """Round corners for a flat box (Tk's are square): a small picture over each, of the box and of the colour under it.
+    paint() after each change of the box's colours; labels: theirs, for the box's own bindings."""
+
+    def __init__(self, w, k, r=4, which=CORNERS):
+        self.w, self.r, self.under = w, round(r * k), str(w.master.cget("bg"))
+        self.at = {c: tk.Label(w, bd=0, padx=0, pady=0) for c in which}
+        for c, lbl in self.at.items():
+            lbl.place(relx=int("e" in c), rely=int("s" in c), anchor=c, bordermode="outside")
+        self.labels = tuple(self.at.values())
+        self.paint()
+
+    def paint(self, edge=None, thick=0):
+        """edge: the colour of the box's outline, thick px (its highlightthickness)."""
+        face = str(self.w.cget("bg"))
+        for c, lbl in self.at.items():
+            lbl.configure(image=uiicons.corner(self.w, c, self.r, self.under, face, edge, thick))
+
+
+class Progress(tk.Canvas):
+    """The bar of the work under way: thin, yellow up to value (0 to 1000), on the colour `rail`."""
+
+    def __init__(self, master, k, rail):
+        super().__init__(master, bg=rail, height=max(2, round(3 * k)), highlightthickness=0, bd=0)
+        self.value = 0
+        self.done = self.create_rectangle(0, 0, 0, 0, fill=ACCENT, width=0)
+        self.bind("<Configure>", lambda e: self._draw())
+
+    def configure(self, cnf=None, **kw):
+        if "value" in kw:
+            self.value = kw.pop("value")
+            self._draw()
+            if not kw and cnf is None:
+                return None
+        return super().configure(cnf, **kw)
+
+    config = configure
+
+    def _draw(self):
+        self.coords(self.done, 0, 0, round(self.winfo_width() * self.value / 1000), self.winfo_height())
+
+
 class Slider(tk.Canvas):
     """A slider: a thin rail, the part before the thumb lighter, a round thumb, all grey (it sets something, it is not
     the next step). It answers and behaves as a ttk.Scale: get(), set() (which runs the command, as any change does);
@@ -377,8 +422,11 @@ class FlatButton(tk.Canvas):
         self.configure(**own)
 
     # what it shows
-    def look(self, kind):
-        """Another of its kinds, from now on."""
+    def look(self, kind, height=None):
+        """Another of its kinds, or heights, from now on."""
+        if height not in (None, self.high):
+            self.high = height
+            self._measure()
         if kind != self.kind:
             self.kind = kind
             self._draw()
@@ -387,7 +435,7 @@ class FlatButton(tk.Canvas):
         """(its colour, its text's) now."""
         face, ink, face_over, ink_over = self.LOOKS[self.kind]
         if self.own["state"] == "disabled":
-            face, ink = (BTN if self.kind == "accent" else face), OFF  # never dimmed text on yellow
+            face, ink = face and BTN_OFF, OFF
         elif self._over:
             face, ink = face_over, ink_over
         return face or self._under, ink
@@ -438,9 +486,16 @@ class FlatButton(tk.Canvas):
             x += wide + gap
 
     def _box(self, w, h, face):
-        self.create_rectangle(0, 0, w, h, fill=face, width=0)
-        if self._focus:  # Tab brought it here
-            self.create_rectangle(0, 0, w - 1, h - 1, outline=DIM)
+        edge = DIM if self._focus else None  # Tab brought it here
+        if edge:
+            self.create_rectangle(0, 0, w - 1, h - 1, fill=face, outline=edge)
+        else:
+            self.create_rectangle(0, 0, w, h, fill=face, width=0)
+        if edge or face != self._under:
+            r = round(4 * self.k)
+            for c in CORNERS:
+                self.create_image(w if "e" in c else 0, h if "s" in c else 0, anchor=c,
+                                  image=uiicons.corner(self, c, r, self._under, face, edge, 1 if edge else 0))
 
     # as a tk.Button
     def configure(self, cnf=None, **kw):
@@ -518,6 +573,30 @@ class IconLabel(tk.Label):
     config = configure
 
 
+class Elided(tk.Label):
+    """A label on one line whose text is shortened ("…") to the room its place leaves: in the middle, or at its end
+    (sentence=True)."""
+
+    def __init__(self, master, text="", sentence=False, **kw):
+        self.whole, self.sentence = text, sentence
+        super().__init__(master, text=text, width=1, anchor="w", **kw)
+        self.bind("<Configure>", lambda e: self._fit())
+
+    def configure(self, cnf=None, **kw):
+        if "text" in kw:
+            self.whole, self.sentence = kw.pop("text"), kw.pop("sentence", False)
+        out = super().configure(cnf, **kw)
+        self._fit()
+        return out
+
+    config = configure
+
+    def _fit(self):
+        room = self.winfo_width()
+        super().configure(text=self.whole if room <= 1 else
+                          elide(self.whole, tkfont.Font(root=self, font=self.cget("font")), room, self.sentence))
+
+
 class Tick(IconLabel):
     """A box to tick and its words, drawn as the buttons are: `variable` (a BooleanVar) is turned by a click, or by
     Space when Tab has brought it the focus; then `command` runs."""
@@ -548,7 +627,7 @@ def tick_picture(w, on, k):
 
     def make():
         im = Image.new("RGBA", (side + gap, side), (0, 0, 0, 0))
-        im.paste(BTN_HI, (0, 0, side, side))
+        im.paste(uiicons.box(side, side, round(2 * k), BTN_HI), (0, 0))
         if on:
             mark = uiicons.picture("check", px, FG)
             im.alpha_composite(mark, ((side - px) // 2, (side - px) // 2))
@@ -563,6 +642,7 @@ class Choice(tk.Frame):
     def __init__(self, master, variable, font, k=1.0):
         super().__init__(master, bg=BTN, cursor="hand2", takefocus=1, height=round(30 * k), highlightthickness=1,
                          highlightbackground=BTN, highlightcolor=DIM)
+        self.edge = None
         self.menu = tk.Menu(self, tearoff=0, bg=CARD, fg=FG, activebackground=BTN_HI, activeforeground=FG, bd=0,
                             relief="flat", font=font)
         text = tk.Label(self, textvariable=variable, font=font, fg=FG, bg=BTN, anchor="w", bd=0)
@@ -570,11 +650,13 @@ class Choice(tk.Frame):
         arrow.pack(side="right", padx=round(8 * k))
         text.pack(side="left", fill="both", expand=True, padx=(round(9 * k), 0))
         self.pack_propagate(False)
-        self.parts = (self, text, arrow)
-        for w in self.parts:
+        self.parts, self.corners = (self, text, arrow), Corners(self, k)
+        for w in self.parts + self.corners.labels:
             w.bind("<Button-1>", lambda e: self.open())
             w.bind("<Enter>", lambda e: self._paint(BTN_HI))
             w.bind("<Leave>", lambda e: self._paint(BTN))
+        for seq, edge in (("<FocusIn>", DIM), ("<FocusOut>", None)):  # Tab brought it here
+            self.bind(seq, lambda e, edge=edge: self._focused(edge))
         for seq in ("<KeyRelease-space>", "<Down>"):
             self.bind(seq, lambda e: self.open())
 
@@ -585,9 +667,101 @@ class Choice(tk.Frame):
         for w in self.parts:
             w.configure(bg=bg)
         self.configure(highlightbackground=bg)
+        self.corners.paint(self.edge, 1)
+
+    def _focused(self, edge):
+        self.edge = edge
+        self.corners.paint(edge, 1)
 
     def open(self):
         self.menu.tk_popup(self.winfo_rootx(), self.winfo_rooty() + self.winfo_height())
+
+
+class RemovalRow(tk.Frame):
+    """A removal in the photo's list: its picture, its name, a note. mark(True): it is the one shown (a box, the yellow
+    bar at its left). parts: all it is made of, for its bindings."""
+
+    def __init__(self, master, app, side, name="", note=""):
+        super().__init__(master, bg=master.cget("bg"), cursor="hand2")
+        k, self.on, self.over, self.side = app.k, False, False, side
+        self.r = round(4 * k)
+        bg = self.under = str(self.cget("bg"))
+        self.bar = tk.Frame(self, bg=bg, width=round(3 * k))
+        self.pic = tk.Label(self, bg=bg)
+        self.pic.pack(side="left", padx=(round(8 * k), round(12 * k)), pady=round(6 * k))
+        text = tk.Frame(self, bg=bg)
+        text.pack(side="left", fill="x", expand=True)
+        self.name = tk.Label(text, text=name, font=app.f_bold, fg=FG, bg=bg, anchor="w")
+        self.name.pack(anchor="w")
+        self.note = tk.Label(text, text=note, font=app.f_small, fg=DIM, bg=bg, anchor="w")
+        self.note.pack(anchor="w", pady=(round(2 * k), 0))
+        self.bar.place(x=0, y=0, relheight=1)
+        self.corners = Corners(self, k, which=("ne", "se"))
+        self.flat = (self, self.pic, text, self.name, self.note)
+        self.parts = self.flat + (self.bar,) + self.corners.labels
+        for w in self.parts:
+            w.bind("<Enter>", lambda e: self._paint(over=True))
+            w.bind("<Leave>", lambda e: self._paint(over=False))
+        self.show(None)
+
+    def show(self, im):
+        """Its picture (side × side); None: none yet."""
+        im = Image.new("RGB", (self.side, self.side), BTN_HI) if im is None else im
+        self.photo = ImageTk.PhotoImage(uiicons.rounded(im, self.r), master=self)
+        self.pic.configure(image=self.photo)
+
+    def mark(self, on):
+        self.on = on
+        self._paint(self.over)
+
+    def _paint(self, over):
+        self.over = over
+        bg = BTN if self.on else CARD if over else self.under
+        for w in self.flat:
+            w.configure(bg=bg)
+        self.bar.configure(bg=ACCENT if self.on else bg)
+        self.corners.paint()
+
+
+class VariantTile(tk.Frame):
+    """A variant: its picture, its name; mark(True): the chosen one (outlined in yellow, a check mark). parts: all it is
+    made of, for its bindings."""
+
+    def __init__(self, master, app, im, text, chosen):
+        k = app.k
+        self.edge = max(2, round(2 * k))
+        super().__init__(master, bg=BTN, highlightthickness=self.edge, highlightbackground=BTN, cursor="hand2")
+        self.photo = ImageTk.PhotoImage(uiicons.rounded(im, round(3 * k)), master=self)
+        pic = tk.Label(self, image=self.photo, bg=BTN)
+        pic.pack(padx=round(4 * k) - self.edge, pady=(round(4 * k) - self.edge, 0))
+        self.cap = IconLabel(self, None, k, gap=4, text=text, font=app.f_small, fg=FG, bg=BTN)
+        self.cap.pack(pady=(round(5 * k), round(6 * k) - self.edge))
+        self.corners = Corners(self, k)
+        self.parts = (self, pic, self.cap) + self.corners.labels
+        self.mark(chosen)
+
+    def mark(self, chosen):
+        self.chosen = chosen
+        self.cap.icon("check" if chosen else None)
+        self.cap.configure(fg=ACCENT if chosen else FG)
+        self.hover(False)
+
+    def hover(self, inside):
+        colour = ACCENT if self.chosen else "#5a5a5a" if inside else BTN
+        self.configure(highlightbackground=colour)
+        self.corners.paint(colour, self.edge)
+
+
+def tile_side(width, k):
+    """The side of a variant's picture, two tiles side by side in width px."""
+    return (width - round(8 * k)) // 2 - 2 * round(4 * k)
+
+
+def lay_tiles(tiles, k):
+    """The tiles in two columns, from the left."""
+    for i, t in enumerate(tiles):
+        t.grid(row=i // 2, column=i % 2, padx=(0 if i % 2 == 0 else round(8 * k), 0),
+               pady=(0 if i < 2 else round(8 * k), 0), sticky="nw")
 
 
 class Tabs(tk.Frame):
@@ -598,7 +772,7 @@ class Tabs(tk.Frame):
         super().__init__(master, bg=master.cget("bg"))
         self.app, self.btns, self.lines = app, {}, {}
         for i, (name, title) in enumerate(titles.items()):
-            b = self.btns[name] = app.button(self, title, lambda n=name: command(n), kind="tab off")
+            b = self.btns[name] = app.button(self, title, lambda n=name: command(n), kind="tab off", height=36)
             b.grid(row=0, column=i, sticky="nsew")
             line = self.lines[name] = tk.Frame(self, bg=LINE, height=round(2 * app.k))
             line.grid(row=1, column=i, sticky="ew")
@@ -613,14 +787,51 @@ class Tabs(tk.Frame):
 
 
 class HintEntry(tk.Entry):
-    """Entry showing a grey hint while empty; get() returns "" then."""
+    """Entry showing a grey hint while empty; get() returns "" then. It lies in a box with round corners (self.box),
+    outlined in yellow while it is typed in: pack(), pack_forget() and winfo_manager() are the box's."""
 
-    def __init__(self, master, hint, **kw):
-        super().__init__(master, **kw)
-        self.hint, self._fg, self._ph = hint, kw.get("fg", FG), False
+    def __init__(self, master, hint, font, k=1.0):
+        self.box = tk.Frame(master, bg=BTN, highlightthickness=1, highlightbackground=BTN, height=round(30 * k),
+                            cursor="xterm")
+        super().__init__(self.box, font=font, bg=BTN, fg=FG, insertbackground=FG, relief="flat", bd=0,
+                         highlightthickness=0, disabledbackground=BTN_OFF, disabledforeground=OFF)
+        self.box.pack_propagate(False)
+        super().pack(fill="both", expand=True, padx=round(9 * k), pady=1)
+        self.corners = Corners(self.box, k)
+        self.box.bind("<Button-1>", lambda e: self.focus_set())
+        self.hint, self._fg, self._ph, self._typing = hint, FG, False, False
         self.bind("<FocusIn>", self._in, add="+")
         self.bind("<FocusOut>", self._out, add="+")
+        self.bind("<FocusIn>", lambda e: self._typed_in(True), add="+")
+        self.bind("<FocusOut>", lambda e: self._typed_in(False), add="+")
         self._out()
+
+    def pack(self, **kw):
+        self.box.pack(**kw)
+
+    def pack_forget(self):
+        self.box.pack_forget()
+
+    def winfo_manager(self):
+        return self.box.winfo_manager()
+
+    def _typed_in(self, on):
+        self._typing = on
+        self._paint()
+
+    def _paint(self):
+        off = str(self.cget("state")) == "disabled"
+        bg, edge = BTN_OFF if off else BTN, ACCENT if self._typing and not off else None
+        self.box.configure(bg=bg, highlightbackground=edge or bg)
+        self.corners.paint(edge, 1)
+
+    def configure(self, cnf=None, **kw):
+        out = super().configure(cnf, **kw)
+        if "state" in kw:
+            self._paint()
+        return out
+
+    config = configure
 
     def _in(self, e=None):
         if self._ph:
@@ -710,7 +921,8 @@ class ModelPicker(tk.Frame):
         self.foot.grid(row=3, column=0)
         self.columnconfigure(0, weight=1)
         self.parts = (self, self.name, self.time, self.arrow, self.use, self.foot, *self.caveat.parts)
-        for w in self.parts:
+        self.corners = Corners(self, k)
+        for w in self.parts + self.corners.labels:
             w.bind("<Button-1>", lambda e: self.open())
             w.bind("<Enter>", lambda e: self._paint(BTN_HI))
             w.bind("<Leave>", lambda e: self._paint(BTN))
@@ -718,6 +930,7 @@ class ModelPicker(tk.Frame):
     def _paint(self, bg):
         for w in self.parts:
             w.configure(bg=bg)
+        self.corners.paint()
 
     def set_models(self, meta, keys):
         """meta: model -> (name, what it is for, time); keys: the models installed, in MODEL_KEYS order."""
@@ -747,16 +960,16 @@ class ModelPicker(tk.Frame):
         top.configure(bg=LINE)
         box = tk.Frame(top, bg=CARD)
         box.pack(fill="both", expand=True, padx=1, pady=1)
-        width = max(self.winfo_width(), int(360 * k))
+        width = max(self.winfo_width(), int(384 * k))
         cur = app.model_key()
         for title, keys in MODEL_GROUPS:
             keys = [m for m in keys if m in self.keys]
             if not keys:
                 continue
             tk.Label(box, text=_(title).upper(), font=app.f_head, fg=DIM, bg=CARD, anchor="w").pack(
-                fill="x", padx=int(12 * k), pady=(int(9 * k), int(3 * k)))
+                fill="x", padx=int(18 * k), pady=(int(14 * k), int(6 * k)))
             for m in keys:
-                self._row(box, m, m == cur, width - int(44 * k))
+                self._row(box, m, m == cur, width - int(38 * k))
         tk.Frame(box, bg=CARD, height=int(6 * k)).pack()
         top.update_idletasks()
         w, h = max(width, top.winfo_reqwidth()), top.winfo_reqheight()
@@ -775,13 +988,11 @@ class ModelPicker(tk.Frame):
     def _row(self, box, m, on, wrap):
         app, k = self.app, self.k
         name, __, t = self.meta[m]  # the list says what the model is best for (model_best), not its short use
-        bg = CARD_HI if on else CARD
+        bg = BTN_HI if on else CARD
         f = tk.Frame(box, bg=bg, cursor="hand2")
-        f.pack(fill="x", padx=int(5 * k), pady=1)
-        bar = tk.Frame(f, bg=ACCENT if on else bg, width=max(2, int(3 * k)))
-        bar.pack(side="left", fill="y")
+        f.pack(fill="x", padx=int(6 * k), pady=int(2 * k))
         txt = tk.Frame(f, bg=bg)
-        txt.pack(side="left", fill="x", expand=True, padx=int(8 * k), pady=int(6 * k))
+        txt.pack(side="left", fill="x", expand=True, padx=int(12 * k), pady=int(8 * k))
         head = tk.Frame(txt, bg=bg)
         head.pack(fill="x")
         a = tk.Label(head, text=name, font=app.f_bold, fg=ACCENT if on else FG, bg=bg, anchor="w")
@@ -797,10 +1008,16 @@ class ModelPicker(tk.Frame):
             d.say(app.model_caveat(m))
             d.pack(fill="x", pady=(int(2 * k), 0))
             ws += d.parts
-        for w in ws + (bar,):
+        corners = Corners(f, k)
+
+        def paint(colour):
+            for x in ws:
+                x.configure(bg=colour)
+            corners.paint()
+        for w in ws + corners.labels:
             w.bind("<ButtonRelease-1>", lambda e, m=m: self.pick(m))
-            w.bind("<Enter>", lambda e, ws=ws: [x.configure(bg=CARD_HI) for x in ws])
-            w.bind("<Leave>", lambda e, ws=ws, bg=bg: [x.configure(bg=bg) for x in ws])
+            w.bind("<Enter>", lambda e: paint(BTN_HI if on else BTN))
+            w.bind("<Leave>", lambda e: paint(bg))
 
     def _outside(self, e):
         t = self.pop

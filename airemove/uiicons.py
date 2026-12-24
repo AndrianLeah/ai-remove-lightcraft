@@ -1,4 +1,6 @@
-"""The icons of AI Remove's windows: one set, drawn on a 16 × 16 grid with one line of 1.4, round ends. Pillow makes the
+"""The pictures AI Remove's windows are drawn with: the icons, round corners, the raccoon.
+
+The icons are one set, drawn on a 16 × 16 grid with one line of 1.4, round ends. Pillow makes the
 picture of each at the size the screen's scale asks for, in the colour of the text beside it, so they look the same on
 Windows, macOS and Linux: a typed symbol comes from whatever font has it, each of its own size and weight, and where Tk
 draws with the X server's fonts (Linux) most of them are missing (#69)."""
@@ -7,6 +9,8 @@ import math
 import re
 
 from PIL import Image, ImageDraw, ImageTk
+
+import system
 
 GRID, LINE_W = 16, 1.4
 # SVG paths (absolute M L H V C A Z only), from the design file's icons
@@ -116,6 +120,53 @@ def picture(name, px, colour, after=0):
     a.paste(mask(name, px), (0, 0))
     im.putalpha(a)
     return im
+
+
+def box(w, h, r, face, edge=None, thick=0):
+    """A box with round corners (radius r) on nothing, w × h px; edge: the colour of its outline, thick px inside it."""
+    over = 8
+    a = Image.new("L", (w * over, h * over), 0)
+    ImageDraw.Draw(a).rounded_rectangle([0, 0, w * over - 1, h * over - 1], r * over, fill=255)
+    im = Image.new("RGBA", (w, h), edge or face)
+    im.putalpha(a.reduce(over))
+    if edge:
+        im.alpha_composite(box(w - 2 * thick, h - 2 * thick, max(0, r - thick), face), (thick, thick))
+    return im
+
+
+def corner(w, which, r, under, face, edge=None, thick=0):
+    """One corner ("nw", "ne", "sw", "se") of such a box on the colour under it, r × r px, as a Tk picture: over the
+    square corner of a flat one it makes it round."""
+    under, face = ("#%02x%02x%02x" % tuple(v >> 8 for v in w.winfo_rgb(c)) for c in (under, face))  # a system's names
+
+    def make():
+        side = 4 * r
+        im = Image.new("RGBA", (side, side), under)
+        im.alpha_composite(box(side, side, r, face, edge, thick))
+        x, y = side - r if "e" in which else 0, side - r if "s" in which else 0
+        return im.crop((x, y, x + r, y + r)).convert("RGB")
+    return kept(w, ("corner", which, r, under, face, edge, thick), make)
+
+
+def rounded(im, r):
+    """A photo's picture with round corners (radius r)."""
+    im = im.convert("RGBA")
+    im.putalpha(box(*im.size, r, "#ffffff").getchannel("A"))
+    return im
+
+
+def raccoon(w, px):
+    """AI Remove's raccoon, px wide, a little dimmed: shown only where there is no photo to judge. None without its
+    file."""
+    def make():
+        im = Image.open(system.ROOT / "assets" / "icon" / "raccoon-680.webp").convert("RGBA")
+        im = im.resize((px, round(px * im.height / im.width)), Image.LANCZOS)
+        im.putalpha(im.getchannel("A").point(lambda a: round(a * 0.9)))
+        return im
+    try:
+        return kept(w, ("raccoon", px), make)
+    except OSError:
+        return None
 
 
 def kept(w, key, make):
