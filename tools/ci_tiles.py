@@ -147,7 +147,6 @@ def main():
     r = A.Removal(4, None)
     r.reg_mask, r.src = hole, Image.fromarray(src)
     r.mask_img = Image.fromarray((hole * 255).astype(np.uint8))
-    r.membrane = blend.Membrane(hole)
     t0 = time.time()
     lplan = s.tile_plan(r, "lama")
     expect(lplan is not None, f"LaMa on a {SIDE} px cord: {len(lplan[1]) if lplan else 0} squares of "

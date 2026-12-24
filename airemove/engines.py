@@ -11,6 +11,8 @@ weights stay in RAM and move to the GPU part by part (SDXL.offload) — layer by
 little of the card free (SDXL_PARTS_GIB) —, and so do DAI's UNet and ControlNet (DAI.offload)."""
 import contextlib
 import os
+import threading
+
 import numpy as np
 from PIL import Image, ImageFilter
 
@@ -60,7 +62,10 @@ QWEN_LOCK = True  # outside the hole the latents follow the photo's at every ste
 # Lightning LoRA itself (on Qwen-Image 2.1 or on Turbo) added fake texture, broke railings and drew a column back
 QWEN_SIGMAS = (1.0, 0.75, 0.5, 0.25)
 
+DEVICES = ("cuda", "xpu", "mps", "cpu")
+NEED_CARD = ("flux", "osor", "fill", "qwen")  # of no use on the processor (SDXL, RORem and DAI are only slow there)
 _DEVICE = None
+_ASKING = threading.Lock()  # one thread imports PyTorch and asks it, the others wait for its answer
 
 
 def _gpu_env():
@@ -75,19 +80,55 @@ def _gpu_env():
 
 
 def device():
-    """'cuda' (NVIDIA or AMD) | 'xpu' | 'mps' | 'cpu' — AIREMOVE_DEVICE forces one."""
+    """'cuda' (NVIDIA or AMD) | 'xpu' | 'mps' | 'cpu' — AIREMOVE_DEVICE forces one. PyTorch's own answer: the first
+    call imports it (seconds)."""
     global _DEVICE
-    if _DEVICE is None:
-        _gpu_env()
-        forced = os.environ.get("AIREMOVE_DEVICE")
-        if forced:
-            _DEVICE = forced
-        else:
-            try:
-                _DEVICE = system.gpu_summary()[0]
-            except Exception:
-                _DEVICE = "cpu"
+    with _ASKING:
+        if _DEVICE is None:
+            _gpu_env()
+            forced = os.environ.get("AIREMOVE_DEVICE")
+            if forced:
+                _DEVICE = forced
+            else:
+                try:
+                    found = system.gpu_summary()[0]
+                except Exception:
+                    _DEVICE = "cpu"
+                else:
+                    _record(found)
+                    _DEVICE = found
     return _DEVICE
+
+
+def asked():
+    """Whether device() has its answer: likely_device() is then the same."""
+    return _DEVICE is not None
+
+
+def likely_device():
+    """device() without importing PyTorch: its answer once it has been asked, until then AIREMOVE_DEVICE or what the
+    installer, or PyTorch at an earlier start, left in airemove.json. Nothing usable there: PyTorch is asked after all.
+    For what is shown before PyTorch is there; the card may have changed since: what runs a model asks device()."""
+    if _DEVICE is not None:
+        return _DEVICE
+    _gpu_env()
+    return os.environ.get("AIREMOVE_DEVICE") or _recorded() or device()
+
+
+def _recorded():
+    """The device in airemove.json, None when it says none of DEVICES."""
+    cfg = system.config()
+    said = cfg.get("device") if isinstance(cfg, dict) else None
+    return said if said in DEVICES else None
+
+
+def _record(found):
+    """PyTorch's answer into airemove.json when that says another: the next start shows the right models at once."""
+    try:
+        if system.CONFIG_FILE.exists() and _recorded() != found:
+            system.save_config(device=found)
+    except OSError:  # a file that cannot be read or written stays as it is: corrected again at the next start
+        pass
 
 
 def qwen_dims(w, h, side=QWEN_SIZE, area=False):
@@ -214,11 +255,11 @@ def model_folders():
 
 def usable(model, dev=None):
     """Installed and sensible on this machine: FLUX (and OSOR and "fill", which run on it) and Qwen-Image need a GPU;
-    SDXL, RORem work on the processor but take minutes."""
+    SDXL, RORem work on the processor but take minutes. dev: device() unless given (likely_device())."""
     dev = dev or device()
     if not installed(model):
         return False
-    return model not in ("flux", "osor", "fill", "qwen") or dev != "cpu"
+    return model not in NEED_CARD or dev != "cpu"
 
 
 SHADOW_MODELS = ("osor",)  # finds the object's shadow and reflection ("Include the shadow")

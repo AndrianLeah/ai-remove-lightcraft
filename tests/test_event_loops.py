@@ -92,6 +92,7 @@ def sam_window(monkeypatch, sam=None, load_error=None, jobs=()):
                                 preload_sdxl=lambda: None)
     app.post = lambda kind, data=None: posted.append((kind, data))
     app.base_ready.set()
+    app.drawn = app.base_ready
     for job in list(jobs) + [("exit",)]:
         app.clicks.put(job)
     ui.App.sam_worker(app)

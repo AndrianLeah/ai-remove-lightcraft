@@ -5,6 +5,8 @@ import threading
 import time
 
 import engines
+from errors import Fail
+from i18n import _
 
 
 class EngineHolder:
@@ -63,8 +65,12 @@ class EngineHolder:
         return getattr(self, self.attrs[spec.engine] if spec and spec.engine else model, None) is not None
 
     def get(self, model):
-        """The model's engine, loaded now if it is not; the others go off the card first (one at a time)."""
+        """The model's engine, loaded now if it is not; the others go off the card first (one at a time). Fail for one
+        that needs the card when PyTorch sees none: the menu may still offer it (engines.likely_device)."""
         with self.lock:
+            if model in engines.NEED_CARD and not self.loaded(model) and engines.device() == "cpu":
+                raise Fail(_("{model} is not installed or does not run on this computer (see --check)",
+                             model=self.specs[model].label))
             cls = self.specs[model].engine
             name = self.attrs[cls]
             for other in self.attrs.values():

@@ -52,6 +52,7 @@ class App(JobProgress):
         self.jobs = queue.Queue()  # window -> main worker (new removal / more variants / save)
         self.clicks = queue.Queue()  # window -> SAM worker
         self.base_ready = threading.Event()
+        self.drawn = threading.Event()  # the window is on the screen: PyTorch's import, seconds of work, may start
         # selection being built, a list of operations on base.png's frame applied in order:
         # {"kind": "obj" (SAM object, refinable) | "add" (brush, LightCraft mask) | "erase", "mask", "id", ...}
         self.sel = Selection()
@@ -101,6 +102,7 @@ class App(JobProgress):
         bring_to_front(r)
         threading.Thread(target=self.worker, daemon=True).start()
         r.after(100, self.poll)
+        r.after(300, self.drawn.set)
 
     def apply_start(self):
         """Opened from the panel: its model (and so its tab), its texts and its number of variants."""
@@ -563,19 +565,36 @@ class App(JobProgress):
     def zsel_reset(self):
         self.zsel.reset()
 
-    def refresh_models(self):
+    def refresh_models(self, wanted=None):
         """The menu shows each model by name, what it is for and what one variant takes on this PC (from the last
-        runs); its list says what each one is best for (model_best), the details go under it (show_model_info)."""
+        runs); its list says what each one is best for (model_best), the details go under it (show_model_info).
+        wanted: the model to choose, when the menu has it. The first menu goes by the device in airemove.json: PyTorch
+        takes seconds to import, so it is asked once the window is there (ask_device)."""
         self.__dict__.pop("_keys", None)  # the models installed may have changed (Settings: a model's folder)
         keys = self.model_keys()
         first = "rorem" if "rorem" in keys else keys[0]  # people and objects, none drawn back: the default
-        cur = self.model_key() if self.model_var.get() else A.setting("model", first)
+        saved = A.setting("model", first)
+        cur = wanted or (self.model_key() if self.model_var.get() else saved)
         cur = cur if cur in keys else first  # also a model no longer in the menu (SDXL, OSOR, ObjectClear)
         self.model_meta = model_meta()
         # one line per model (tests and the saved setting go by it): its name first
         self.model_labels = {m: f"{n} · {u} · {t}" for m, (n, u, t) in self.model_meta.items()}
         self.set_tab(tab_of(A.model_kind(cur)), cur)
         self.show_model_info()
+        if not engines.asked():
+            threading.Thread(target=self.ask_device, args=(engines.likely_device(), cur, saved), daemon=True).start()
+
+    def ask_device(self, said, shown, saved):
+        """PyTorch asked which device there is; another than the menu was made for (said): the menu again."""
+        self.drawn.wait()
+        if engines.device() != said:
+            self.post("device", (shown, saved))
+
+    def on_device(self, data):
+        """The card is gone, or there is one now: the menu with the models that run here, on the one chosen last time
+        (saved) if it was not there before (shown) and none was picked meanwhile."""
+        shown, saved = data
+        self.refresh_models(saved if self.model_key() == shown else None)
 
     def set_tab(self, tab, model=None):
         """Remove, Fill or Reflections (TABS): the menu with the tab's models, or its one model on the model's line.
@@ -637,7 +656,8 @@ class App(JobProgress):
     def model_keys(self):
         """The menu's models installed and sensible on this computer (LaMa always), in its order."""
         if not hasattr(self, "_keys"):
-            self._keys = [k for k in MENU_MODELS if k == "lama" or engines.usable(k)]
+            dev = engines.likely_device()
+            self._keys = [k for k in MENU_MODELS if k == "lama" or engines.usable(k, dev)]
         return self._keys
 
     def show_model_info(self):
@@ -1017,6 +1037,7 @@ class App(JobProgress):
         self.post("models")
 
     def sam_worker(self):
+        self.drawn.wait()
         try:
             have_sam = engines.available()["sam3"]
             if have_sam:

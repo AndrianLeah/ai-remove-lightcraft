@@ -48,6 +48,7 @@ def fake_engines(monkeypatch):
         monkeypatch.setattr(engines, name, cls)
         made[name] = cls.loads
     monkeypatch.setattr(engines, "_free_gpu", lambda: None)
+    monkeypatch.setattr(engines, "_DEVICE", "cuda")  # the card they run on
     return made
 
 
@@ -69,7 +70,7 @@ class Photo(A.Session):
 
     def new_removal(self, mask_e, hints=None, reflection=False, draw=False):
         r = A.Removal(self.next_id, mask_e)
-        r.reflection, r.fill, r.hints = reflection, draw, list(hints or [])
+        r.reflection, r.fill, r.hints, r.reg_mask = reflection, draw, list(hints or []), mask_e
         self.next_id += 1
         self.removals.append(r)
         return r
@@ -201,7 +202,8 @@ def make_window(s, monkeypatch, **more):
     w.s, w.root, w.status, w.events, w.jobs = s, Root(), Label(), queue.Queue(), queue.Queue()
     w.sam_off = w.busy = w.extracting = w.writing = w.describing = w.closed = False
     w.shadow_wait, w.on_close, w.errors = 0, None, []
-    w.clicks, w.base_ready = queue.Queue(), threading.Event()
+    w.clicks, w.base_ready, w.drawn = queue.Queue(), threading.Event(), threading.Event()
+    w.drawn.set()
     w.sel = selection.Selection()
     w.pending_gen, w.making, w.next_status, w.job, w.cur = set(), None, None, None, None
     w.prompt_mode, w.prompt_text, w.prompt = None, {}, Label()

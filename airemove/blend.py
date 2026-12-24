@@ -13,6 +13,12 @@
 
 Works on the area image (render space, uint8 sRGB-encoded) with the grown removal mask.
 """
+import atexit
+import queue
+import threading
+import weakref
+from concurrent.futures import Future, ThreadPoolExecutor
+
 import numpy as np
 from PIL import Image
 from scipy import ndimage as ndi
@@ -21,6 +27,56 @@ from scipy.sparse.linalg import splu
 
 LUMA = np.array([0.299, 0.587, 0.114], np.float32)
 FOUR = ((-1, 0), (1, 0), (0, -1), (0, 1))
+_CHANNELS = ThreadPoolExecutor(3, "blend")
+
+
+def _each(f):
+    """[f(0), f(1), f(2)]: the three colour channels at once, each computed as if alone. f waits for no other f."""
+    return list(_CHANNELS.map(f, range(3)))
+
+
+def blur(a, sigma):
+    """Gaussian blur of an HxWx3 array, not across its channels."""
+    return np.stack(_each(lambda c: ndi.gaussian_filter(np.ascontiguousarray(a[..., c]), sigma)), -1)
+
+
+class _Thread:
+    """A thread that does what it is given in turn, until it is given None."""
+
+    def __init__(self, name):
+        self.todo = queue.SimpleQueue()  # an executor's submit() may not be called while an object is let go, put() may
+        self.thread = threading.Thread(target=self._work, name=name, daemon=True)
+        self.thread.start()
+
+    def _work(self):
+        while do := self.todo.get():
+            do()
+            del do  # with all it holds: the next may be long in coming
+
+    def submit(self, f, *args):
+        done = Future()
+
+        def do():
+            try:
+                done.set_result(f(*args))
+            except BaseException as e:  # raised where the result is asked for
+                done.set_exception(e)
+        self.todo.put(do)
+        return done
+
+
+class _Factorized:
+    """_system(...) made on `thread` and let go there: SciPy gives a factorization's memory back only on the thread that
+    made it, let go on another it is lost until the app closes (0.9 GB for a hole of 196,000 px)."""
+
+    def __init__(self, thread, *args):
+        self.box = box = []
+        self.made = thread.submit(lambda: box.append(_system(*args)))
+        weakref.finalize(self, thread.todo.put, box.clear).atexit = False
+
+    def get(self):
+        self.made.result()
+        return self.box[0]
 
 
 def _system(mask, solve, screen=0.0):
@@ -53,7 +109,7 @@ def _system(mask, solve, screen=0.0):
 
 
 def _apply(system, d):
-    lu, bnd, ys, xs, n = system
+    lu, bnd, ys, xs, n = system.get()
     rhs = np.zeros(n)
     for b, by, bx in bnd:
         np.add.at(rhs, b, d[by, bx])
@@ -99,9 +155,12 @@ class Membrane:
             pad[:H0, :W0] = mask
             cm = pad.reshape(Hc, f, Wc, f).any(axis=(1, 3))
         self.mask = cm
-        self.harmonic = _system(cm, cm)
+        self.harmonic = _Factorized(_SOLVERS[0], cm, cm)
         depth = ndi.distance_transform_edt(mask)
-        self.local = [_system(mask, mask & (depth <= 5 * r), 1.0 / r ** 2) for r in self.REACH]  # ~0 beyond
+        self.local = [_Factorized(t, mask, mask & (depth <= 5 * r), 1.0 / r ** 2)  # ~0 beyond
+                      for t, r in zip(_SOLVERS[1:], self.REACH)]
+        for system in (self.harmonic, *self.local):
+            system.get()
 
     def solve(self, d):
         """d: HxW (only the pixels just outside the mask matter) -> HxW field, harmonic inside, 0 outside."""
@@ -129,8 +188,8 @@ class Membrane:
         edge = self.edge[b]
         e = edge.astype(np.float32)
         den = np.maximum(ndi.gaussian_filter(e, 4.0), 1e-6)[..., None]
-        lo = ndi.gaussian_filter(d[b] * e[..., None], (4.0, 4.0, 0)) / den  # difference along the edge, smoothed
-        ph = ndi.gaussian_filter(src[b] * e[..., None], (4.0, 4.0, 0)) / den  # the photo there, and the fill
+        lo = blur(d[b] * e[..., None], 4.0) / den  # difference along the edge, smoothed
+        ph = blur(src[b] * e[..., None], 4.0) / den  # the photo there, and the fill
         q = np.log((ph + 10.0) / (np.maximum(ph - lo, 0.0) + 10.0))  # colour ratio photo/fill
         q -= np.median(q[edge], axis=0)
         lum = q.mean(-1)
@@ -151,10 +210,35 @@ class Membrane:
         other = (lo - typ) * (1.0 - w)[..., None]
         smooth = lo - other
         out = np.empty(d.shape, np.float32)
-        for ch in range(3):
+
+        def channel(ch):
             out[..., ch] = (self.solve(smooth[..., ch]) + self.solve_local(d[..., ch] - lo[..., ch])
                             + self.solve_local(other[..., ch], 1))
+        _each(channel)
         return out
+
+
+_SOLVERS = [_Thread(f"solver {k}") for k in range(3)]  # a Membrane's three parts
+_STARTED = _Thread("solvers")  # start(): one Membrane after the other
+
+
+@atexit.register
+def _end():
+    """The threads with factorizations end before Python does: cut off by it, one leaves an error that would become the
+    program's exit code (SciPy's, as it clears what the thread still has)."""
+    for t in _SOLVERS:
+        t.todo.put(None)
+    for t in _SOLVERS:
+        t.thread.join()
+
+
+def start(mask, made=None):
+    """Membrane(mask) made on a thread of its own: its Future. A second or two of work that needs only the hole, so it
+    is done while the area is rendered and the model draws. made: the one started before, kept unless it failed (no
+    memory: tried again)."""
+    if made is None or made.done() and made.exception() is not None:
+        return _STARTED.submit(Membrane, mask)
+    return made
 
 
 def _texture_outside(src, mask, win=9):
@@ -186,7 +270,7 @@ def flat_region(src, mask, membrane, flat=4.5, share=0.8, level=0.7):
         return np.zeros_like(mask), src
     weight = membrane.solve(f)
     region = mask & (weight > level)
-    col = np.stack([membrane.solve(src[..., c].astype(np.float64) * f) for c in range(3)], -1)
+    col = np.stack(_each(lambda c: membrane.solve(src[..., c].astype(np.float64) * f)), -1)
     col /= np.maximum(weight, 1e-3)[..., None]
     return region, np.where(mask[..., None], np.clip(col, 0, 255), src).round().astype(np.uint8)
 
@@ -208,7 +292,7 @@ def match_flat(blended, field, region, other=40.0):
     b = _box(region, reach + int(3 * sig) + 4)
     c, reg = out[b], region[b]
     diff = field[b].astype(np.float32) - c
-    near = np.stack([ndi.gaussian_filter(diff[..., ch], 2.0) for ch in range(3)], -1)
+    near = blur(diff, 2.0)
     over = np.median(near[reg], axis=0)  # the over-correction can be large: what is near it is over-corrected sky
     to_over = np.linalg.norm(near - over, axis=-1)
     # beyond the region only smooth pixels (sky, not a stone of a similar colour) that look over-corrected rather
@@ -217,7 +301,7 @@ def match_flat(blended, field, region, other=40.0):
     zone = ndi.binary_dilation(reg, iterations=reach) & (np.abs(near - over).max(-1) < other) & (reg | beyond)
     w = zone.astype(np.float32)
     den = np.maximum(ndi.gaussian_filter(w, sig), 1e-3)
-    low = np.stack([ndi.gaussian_filter(diff[..., ch] * w, sig) for ch in range(3)], -1) / den[..., None]
+    low = blur(diff * w[..., None], sig) / den[..., None]
     a = ndi.gaussian_filter(w, 1.5) * zone
     out[b] = c + a[..., None] * low
     return Image.fromarray(np.clip(out, 0, 255).round().astype(np.uint8))
@@ -253,9 +337,9 @@ def texture_field(src, out, mask, rng, block=32, nearest=12):
     bs, bo = _band(src @ LUMA), _band(out @ LUMA)
     # source patches (on a grid, for variety): blocks fully in the ring without a colour step (door or column
     # edges, the skyline…)
-    low = ndi.gaussian_filter(src, (s, s, 0))
-    step = np.max([ndi.maximum_filter(low[..., ch], block) - ndi.minimum_filter(low[..., ch], block)
-                   for ch in range(3)], axis=0)
+    low = blur(src, s)
+    step = np.max(_each(lambda ch: ndi.maximum_filter(low[..., ch], block) - ndi.minimum_filter(low[..., ch], block)),
+                  axis=0)
     ok = ndi.binary_erosion(ring, structure=np.ones((block, block), bool)) & (step < 12 + 0.25 * (low @ LUMA))
     grid = np.zeros_like(ok)
     grid[::block // 4, ::block // 4] = True
@@ -271,7 +355,7 @@ def texture_field(src, out, mask, rng, block=32, nearest=12):
     def in_hole(a, sigma):
         den = np.maximum(ndi.gaussian_filter(m, sigma), 1e-3)
         if a.ndim == 3:
-            return ndi.gaussian_filter(a * m[..., None], (sigma, sigma, 0)) / den[..., None]
+            return blur(a * m[..., None], sigma) / den[..., None]
         return ndi.gaussian_filter(a * m, sigma) / den
 
     f_col, f_pix = in_hole(out, s), in_hole(out, s / 2)
@@ -318,7 +402,7 @@ def seamless(cand, src, mask, membrane=None, seed=0, texture=True):
     c = np.asarray(cand).astype(np.float32)
     s = np.asarray(src).astype(np.float32)
     membrane = membrane or Membrane(mask)
-    d = ndi.gaussian_filter(s - c, (1.2, 1.2, 0))  # edge differences, lightly denoised
+    d = blur(s - c, 1.2)  # edge differences, lightly denoised
     out = c + membrane.field(d, s)
     out = np.where(mask[..., None], out, s)
     tex = texture_field(s, out, mask, np.random.default_rng(seed)) if texture else None

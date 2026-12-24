@@ -10,6 +10,7 @@ import re
 import shutil
 import socket
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -114,25 +115,29 @@ def install_running(d):
     return pid if pid != os.getpid() and pid_alive(pid) else None
 
 
+_config_lock = threading.Lock()  # airemove.json: read, changed and written by one thread at a time
+
+
 def save_config(**changes):
     """airemove.json with these keys changed (None: the key removed), the rest as it was; what the Settings window
-    changes after the installation. The same file, read again at every use; one that cannot be read is never written
-    over: it holds what the installer set up."""
-    try:
-        cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8-sig"))
-    except FileNotFoundError:
-        cfg = {}
-    except (OSError, ValueError) as e:
-        raise OSError(f"{CONFIG_FILE.name} unreadable, not changed: {e}") from e
-    if not isinstance(cfg, dict):
-        raise OSError(f"{CONFIG_FILE.name} holds no settings object, not changed")
-    for k, v in changes.items():
-        if v is None:
-            cfg.pop(k, None)
-        else:
-            cfg[k] = v
-    write_json(CONFIG_FILE, cfg, indent=1, ensure_ascii=False)
-    return cfg
+    changes after the installation, and the device when the card changed (engines.device). The same file, read again at
+    every use; one that cannot be read is never written over: it holds what the installer set up."""
+    with _config_lock:
+        try:
+            cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8-sig"))
+        except FileNotFoundError:
+            cfg = {}
+        except (OSError, ValueError) as e:
+            raise OSError(f"{CONFIG_FILE.name} unreadable, not changed: {e}") from e
+        if not isinstance(cfg, dict):
+            raise OSError(f"{CONFIG_FILE.name} holds no settings object, not changed")
+        for k, v in changes.items():
+            if v is None:
+                cfg.pop(k, None)
+            else:
+                cfg[k] = v
+        write_json(CONFIG_FILE, cfg, indent=1, ensure_ascii=False)
+        return cfg
 
 
 def _norm(p):
