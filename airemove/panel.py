@@ -212,6 +212,7 @@ class Panel(JobProgress):
         self.view_px = None  # the photo's size in the app's view, in pixels: the preview's (whole_view)
         self.closing = False
         self.mode = "remove"
+        last_model = A.setting("model_remove", "rorem")  # the first menu may not have it (on_device)
         # where it was dragged to: its top-left from the app window's top-left (it moves with the app); None: docked at
         # the app's right edge (a double-click on its header docks it again)
         self.offset = A.setting("panel_offset")
@@ -245,6 +246,7 @@ class Panel(JobProgress):
         threading.Thread(target=self.overlay_worker, daemon=True).start()
         threading.Thread(target=self.listen, daemon=True).start()
         r.after(100, self.pump)
+        r.after(300, self.ask_device, engines.likely_device(), A.setting("model_remove", "rorem"), last_model)
         steps = os.environ.get("AIREMOVE_PANEL_TEST")
         if steps:
             r.after(1500, lambda: self.test(steps.split(";")))
@@ -496,7 +498,23 @@ class Panel(JobProgress):
 
     # -------------------------------------------------------------- modes and choices
     def models_for(self, mode):
-        return [m for m in TABS[mode][1] if m == "lama" or engines.usable(m)]
+        dev = engines.likely_device()
+        return [m for m in TABS[mode][1] if m == "lama" or engines.usable(m, dev)]
+
+    def ask_device(self, said, shown, last):
+        """The panel opens on the device in airemove.json (said); PyTorch, seconds to import, is asked now that it is
+        there. Another answer: the menu again (on_device)."""
+        def ask():
+            if engines.device() != said:
+                self.events.put(("device", (shown, last)))
+        threading.Thread(target=ask, daemon=True).start()
+
+    def on_device(self, shown, last):
+        """The card is gone, or there is one now: the tab's models that run here, on the one chosen last time (last)
+        if the first menu showed another (shown) and none was picked meanwhile."""
+        if A.setting("model_remove", "rorem") == shown:
+            A.remember("model_remove", last)
+        self.set_mode(self.mode)
 
     def open_settings(self):
         """AI Remove's Settings window (settings.py), over the panel; a model folder changed there: the tab's models
@@ -849,6 +867,8 @@ class Panel(JobProgress):
                 self.come_forward()
             elif kind == "overlay_problem":
                 self.overlay_problem = data
+            elif kind == "device":
+                self.on_device(*data)
             elif kind == "done":
                 self.busy, self.job = False, None
                 self.bar.pack_forget()
