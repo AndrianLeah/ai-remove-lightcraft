@@ -21,7 +21,7 @@ import system  # noqa: E402
 VERSION = system.VERSION
 NAME = f"AIRemove-{VERSION}"
 SKIP_DIRS = {"__pycache__", "dist", ".git", ".github", "venv", "models", "work", "python", "bin", "launcher", ".idea", ".vscode",
-             "tests", ".pytest_cache"}
+             "tests", ".pytest_cache", "site"}
 LAUNCHERS = {"windows": "Install on Windows.cmd", "macos": "Install on Mac.command", "linux": "Install on Linux.sh"}
 EXEC = (".sh", ".command")
 
@@ -35,10 +35,10 @@ def files(for_os):
         if rel.name in ("airemove.json", "install-status.json", "install.lock", "desktop.ini") or \
                 rel.name.startswith("."):
             continue
-        if (rel.parts[:2] == ("assets", "marketing") or p.suffix == ".vectorcraft"
+        if (rel.parts[:2] == ("assets", "marketing") or rel.as_posix() == "tools/build_site.py" or p.suffix == ".vectorcraft"
                 or (rel.parts[:3] == ("assets", "icon", "source") and p.suffix == ".png")
                 or (rel.parent == Path("assets", "icon") and p.name.startswith("airemove-project") and p.suffix == ".svg")):
-            continue  # keep marketing and icon design files out of the installer archives
+            continue  # keep marketing, the web page and icon design files out of the installer archives
         yield p, rel
 
 

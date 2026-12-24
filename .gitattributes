@@ -10,6 +10,7 @@
 *.png         binary
 *.ico         binary
 *.icns        binary
+*.webp        binary
 *.vectorcraft binary
 *.pcraft      binary
 assets/**/*.vectorcraft filter=lfs diff=lfs merge=lfs -text
