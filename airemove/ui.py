@@ -60,7 +60,6 @@ class App(JobProgress):
         self.row_widgets, self.tiles = {}, []
         self.outlines = {}  # removal id -> (ys, xs) of its outline in base.png
         self.show_original = False
-        self.dng_dirty = False  # choices changed since the result (DNG or picture) was last written
         self.busy = self.extracting = self.writing = False
         self.describing = False  # a Describe is on its way (SAM's worker)
         self.sam_ready = False
@@ -958,7 +957,8 @@ class App(JobProgress):
                 self.next_status = _("Stopped: the variants already made are kept")
             except Exception as e:
                 A.log("ERROR:", traceback.format_exc())
-                self.post("error", str(e) if isinstance(e, A.Fail) else traceback.format_exc(limit=3))
+                self.post("save_error" if job[0] == "save" else "error",
+                          str(e) if isinstance(e, A.Fail) else traceback.format_exc(limit=3))
             finally:
                 self.making = None
                 self.post("job_end")
@@ -1376,7 +1376,6 @@ class App(JobProgress):
 
     def on_cand(self, r):
         self.comp_key = None
-        self.dng_dirty = True
         self.update_row(r)
         if r is self.cur:
             self.fill_tiles()
@@ -1387,11 +1386,16 @@ class App(JobProgress):
 
     def autosave(self):
         """The project file (all removals and variants) follows every change, in the background."""
-        threading.Thread(target=self.s.save_project, daemon=True).start()
+        self.s.save_soon()
+
+    @property
+    def dng_dirty(self):
+        """Choices changed since the result (DNG or picture) was last written."""
+        return self.s.unsaved()
 
     def on_saved(self, data):
         out, __, updated = data
-        self.writing, self.dng_dirty = False, False
+        self.writing = False
         if self.s.standalone:
             msg = (_("{file} updated, next to the original", file=out.name) if updated else
                    _("{file} saved next to the original", file=out.name))
@@ -1444,9 +1448,16 @@ class App(JobProgress):
         self.quit()
 
     def on_error(self, msg):
-        self.writing = self.describing = False
+        self.describing = False
         self.update_buttons()
         messagebox.showerror("AI Remove", msg, parent=self.root)
+
+    def on_save_error(self, msg):
+        """The save itself failed: the only error that ends it. What was to follow it (closing, another photo) does
+        not: a later save would have closed the window."""
+        self.writing = self.quit_after_save = False
+        self.open_after_save = None
+        self.on_error(msg)
 
     def on_fatal(self, msg):
         self.set_idle_status("")
@@ -1634,7 +1645,6 @@ class App(JobProgress):
             return
         self.s.set_strength(r, s)
         self.str_lbl.configure(text=f"{round(100 * s)} %")
-        self.dng_dirty = True
         if self.str_job is None:
             self.str_job = self.root.after(80, self.redraw_strength)
 
@@ -1685,10 +1695,7 @@ class App(JobProgress):
         if self.busy or self.writing:
             self.status.configure(text=_("Wait for the generation in progress to finish, then delete the variant"))
             return
-        was = r.chosen_label()
         self.s.delete_variant(r, i)
-        if r.chosen_label() != was:
-            self.dng_dirty = True
         self.comp_key = None
         self.update_row(r)
         self.fill_tiles()
@@ -1700,8 +1707,6 @@ class App(JobProgress):
         r = self.cur
         if r is None or i >= len(r.candidates):
             return
-        if r.chosen != i:
-            self.dng_dirty = True
         r.chosen, r.user_picked = i, True
         A.log(f"#{r.id}: picked {r.chosen_label()}")
         for j, f in enumerate(self.tiles):
@@ -1809,7 +1814,6 @@ class App(JobProgress):
         if r is None:
             return
         r.deleted = True
-        self.dng_dirty = True
         self.autosave()
         f = self.row_widgets.pop(r.id)[0]
         f.destroy()
@@ -2450,6 +2454,10 @@ class App(JobProgress):
                 self.on_close(self)
             finally:
                 self.root.withdraw()
+            return
+        if not A.UNFINISHED.leave():  # its project, or the app's photo, is not finished yet
+            self.status.configure(text=_("Saving: one moment…"))
+            self.root.after(100, self.quit)
             return
         try:
             self.s.close()

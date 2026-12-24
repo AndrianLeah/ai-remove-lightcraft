@@ -1,6 +1,7 @@
 """The panel, the window and a photo's Session with their real code and nothing around it: no Tk window, no app, no
 model. A photo is a small picture made here; the models are stand-ins that record what is asked of them."""
 import queue
+import time
 import types
 from argparse import Namespace
 
@@ -118,10 +119,12 @@ def make_panel(monkeypatch):
     p = panel.Panel.__new__(panel.Panel)
     p.lc = app()
     p.host = p.lc.host
-    p.sessions, p.gens, p.saved = {}, {}, {}
+    p.sessions, p.gens = {}, {}
     p.events, p.jobs, p.overlays = queue.Queue(), queue.Queue(), queue.Queue()
-    p.held = A.engine_holder()
-    p.busy, p.closing, p.job = False, False, None
+    p.held, p.root, p.status = A.engine_holder(), Root(), Label()
+    p.layout_before, p.overlay_files, p.overlay_shown, p.window_app, p.window = None, [], None, None, None
+    p.busy = p.saving = p.closing = False
+    p.job = None
     return p
 
 
@@ -134,3 +137,81 @@ def events(p):
 
 
 MASK = {"id": 1, "name": "Remove"}
+
+
+class Root:
+    """A Tk root for the code that closes a window: what it asked to run later runs with `turn`."""
+
+    def __init__(self):
+        self.later, self.destroyed, self.hidden = [], False, False
+
+    def after(self, ms, f=None, *a):
+        self.later.append(f)
+
+    def turn(self, seconds=2.0, until=None):
+        """The event loop for at most that long: ends once the window is destroyed, or `until` says so."""
+        end = time.time() + seconds
+        while time.time() < end and not (until() if until else self.destroyed):
+            now, self.later = self.later, []
+            for f in now:
+                f()
+            time.sleep(0.005)
+
+    def destroy(self):
+        self.destroyed = True
+
+    def withdraw(self):
+        self.hidden = True
+
+    def deiconify(self):
+        self.hidden = False
+
+
+class Label:
+    """A widget that is only told things."""
+
+    def __init__(self):
+        self.told = {}
+
+    def configure(self, **k):
+        self.told.update(k)
+
+
+def make_window(s, monkeypatch, **more):
+    """An App without its window, on the Session s; `errors` holds the messages it showed."""
+    import ui
+    w = ui.App.__new__(ui.App)
+    w.s, w.root, w.status, w.events, w.jobs = s, Root(), Label(), queue.Queue(), queue.Queue()
+    w.busy = w.extracting = w.writing = w.describing = w.closed = False
+    w.shadow_wait, w.on_close, w.errors = 0, None, []
+    w.update_buttons = lambda: None
+    w.set_idle_status = lambda text: w.status.configure(text=text)
+    monkeypatch.setattr(ui.messagebox, "showerror", lambda title, msg, **k: w.errors.append(msg))
+    for k, v in more.items():
+        setattr(w, k, v)
+    return w
+
+
+def photo(monkeypatch, pid=1, removals=1, standalone=False, path=None):
+    """A Session read already, with removals that each have two variants, the first chosen."""
+    s = Photo(None if standalone else app(), args(pid))
+    s.find()
+    s.prepare()
+    s.src_path = path
+    for __ in range(removals):
+        r = s.new_removal(s.init_mask)
+        r.box, r.reg_mask, r.gain = (0, 1, 0, 1), np.ones((1, 1), bool), 1.0
+        r.candidates, r.chosen = [("LaMa", s.base), ("FLUX 1", s.base)], 0
+    return s
+
+
+class Raw:
+    """The photo's data, for write_all: `during` runs while the result is being written."""
+
+    def __init__(self, during=lambda: None):
+        self.during = during
+
+    def write_cfa(self, path, cfa, boxes):
+        self.during()
+        with open(path, "wb") as f:
+            f.write(b"the result")

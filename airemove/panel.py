@@ -146,6 +146,9 @@ class Tether:
 
 
 # ------------------------------------------------------------------------------------------------ the panel
+LEAVE_WAIT = 5.0  # closing: seconds given to the app to take its Layout Image setting back
+
+
 class Panel(JobProgress):
     # the progress shown from a plan of expected seconds (progress.JobProgress: job_start/part/exact/total events;
     # self.job, self.task, self.bar, self.status), as the window's; and the window's own words for what each model is
@@ -164,11 +167,11 @@ class Panel(JobProgress):
         self.sessions, self.gens = {}, {}
         self.cur = None  # (key or None, Session, Removal) shown: the selection's, or one chosen in the photo's list
         self.list_pick = None  # a removal chosen in the photo's list that no selection here made (the window's)
-        self.saved = {}  # Session -> what its last save wrote, {Removal: (variant, strength)}: its DNG has those
         self.window_app = None  # AI Remove's window, kept hidden after it went back: it reopens at once
         self.window = None  # it, while it is open (full_window)
         self.held = A.engine_holder()  # the models loaded, the same for every photo's Session
         self.busy = False
+        self.saving = False  # a Save asked for and not finished: closing waits for it
         self.job, self.task = None, ""  # the generation's progress plan (the window's update_progress)
         self.msg = ("", DIM)  # what the status line says once nothing is running
         self.thumbs, self.row_photos = [], []
@@ -903,7 +906,7 @@ class Panel(JobProgress):
         s = self.session_for(self.photo[0])[1] if self.photo else None
         if self.busy or not self.chosen_removals(s):
             return
-        self.busy = True
+        self.busy = self.saving = True
         self.overlays.put(None)  # the DNG shows the result itself
         self.jobs.put(("save", s))  # every removal with a chosen variant, as the photo showed them
         self.update_buttons()
@@ -918,7 +921,7 @@ class Panel(JobProgress):
             del self.gens[k]
         self.list_pick = None
         if s.dng_path:  # a result was saved: its project follows (variants never saved stay in memory only)
-            threading.Thread(target=s.save_project, daemon=True).start()
+            s.save_soon()
         self.sync_cur()
 
     def worker(self):
@@ -933,7 +936,6 @@ class Panel(JobProgress):
                     self.events.put(("job_start", (label, A.expected("save"))))
                     self.events.put(("job_part", (label, 0.0, A.expected("save"))))
                     out, nid, updated = s.write_all()
-                    self.saved[s] = {r: (r.chosen, r.strength) for r in self.chosen_removals(s)}
                     self.events.put(("progress", (_("{file} updated in {app}", file=out.name, app=self.host.name)
                                                   if updated else
                                                   _("{file} created and stacked on the original in {app}",
@@ -952,6 +954,8 @@ class Panel(JobProgress):
                 A.log(traceback.format_exc())
                 self.events.put(("error", f"{type(e).__name__}: {e}"))
             finally:
+                if job[0] == "save":
+                    self.saving = False
                 self.events.put(("done", None))
 
     def run_generate(self, pid, mask, mode, model, prompt, n, target=None):
@@ -1238,7 +1242,7 @@ class Panel(JobProgress):
         if i < len(r.candidates):
             s.delete_variant(r, i)
             if s.dng_path:
-                threading.Thread(target=s.save_project, daemon=True).start()
+                s.save_soon()
             self.sync_cur()
 
     def on_strength(self, v):
@@ -1261,8 +1265,8 @@ class Panel(JobProgress):
         s = self.session_for(self.photo[0])[1] if self.photo else None
         rs = self.chosen_removals(s)
         if rs and self.photo[0] == s.dng_id:
-            done = self.saved.get(s, {})
-            rs = [r for r in rs if done.get(r) != (r.chosen, r.strength)]
+            now = s.picks()
+            rs = [r for r in rs if s.written.get(r.id) != now.get(r.id)]
         # the photo whole in the view (whole_view), the panel in sight (the full window shows the photo itself), and
         # not while the original is held
         on = (bool(rs) and self.on_photo.get() and self.photo[4] and self.window is None
@@ -1455,9 +1459,6 @@ class Panel(JobProgress):
         model, its texts and its number of variants — and the removal it showed."""
         t0 = time.time()
         self.window = None
-        s = app.s
-        if not app.dng_dirty and s.dng_path:  # saved there and nothing changed since: its DNG has what is chosen
-            self.saved[s] = {r: (r.chosen, r.strength) for r in self.chosen_removals(s)}
         model = app.model_key()
         self.set_mode(app.tab or tab_of(A.model_kind(model)))
         if model in self.models_for(self.mode):
@@ -1530,13 +1531,25 @@ class Panel(JobProgress):
 
     def unsaved(self):
         """The photos' Sessions with chosen variants no Save has written yet: they are in memory only."""
-        return [s for s in dict.fromkeys(self.sessions.values())
-                if any(self.saved.get(s, {}).get(r) != (r.chosen, r.strength) for r in self.chosen_removals(s))]
+        return [s for s in dict.fromkeys(self.sessions.values()) if s.unsaved()]
 
     def close(self, ask=True):
+        """The panel ends with its process, so not in the middle of a save, nor while the app's photo is without its
+        crop and lens corrections (being read): it waits for them, as the window does."""
+        if self.closing:
+            return
+        if self.saving:
+            self.status.configure(text=_("Saving: one moment…"))
+            self.root.after(200, lambda: self.close(ask))
+            return
         question = _("Close the panel? The variants not saved to {app} are lost: \"Save to {app}\" keeps them, in the "
                      "photo and in its project.", app=self.host.name)
         if ask and self.unsaved() and not messagebox.askyesno("AI Remove", question, icon="warning", parent=self.root):
+            return
+        if not A.UNFINISHED.leave():
+            self.stop_jobs()
+            self.status.configure(text=_("Waiting for {app} to restore the development…", app=self.host.name))
+            self.root.after(100, lambda: self.close(ask=False))
             return
         self.closing = True
         try:
@@ -1545,10 +1558,21 @@ class Panel(JobProgress):
                 f.unlink()  # a later launch starts a panel again
         except (OSError, ValueError):
             pass
-        try:
-            self.take_layout()  # the app's own Layout Image setting back
-        except Exception as e:
-            A.log("panel on the photo:", repr(e))
+        self.root.withdraw()
+
+        def layout_back():  # the app's own Layout Image setting back: not from this thread, the app may be busy
+            try:
+                self.take_layout()
+            except Exception as e:
+                A.log("panel on the photo:", repr(e))
+        t = threading.Thread(target=layout_back, daemon=True)
+        t.start()
+        self.end_after(t, time.time() + LEAVE_WAIT)
+
+    def end_after(self, thread, latest):
+        if thread.is_alive() and time.time() < latest:
+            self.root.after(50, lambda: self.end_after(thread, latest))
+            return
         if self.window_app is not None:
             self.window_app.destroy()
         A.log("panel closed")

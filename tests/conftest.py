@@ -16,6 +16,7 @@ os.environ["AIREMOVE_NO_UPDATE_CHECK"] = "1"
 
 import airemove as A  # noqa: E402
 import system  # noqa: E402
+import unfinished  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -24,3 +25,4 @@ def own_files(tmp_path, monkeypatch):
     monkeypatch.setattr(system, "CONFIG_FILE", tmp_path / "airemove.json")
     monkeypatch.setattr(A, "TIMINGS", tmp_path / "timings.json")
     monkeypatch.setattr(A, "SETTINGS", tmp_path / "settings.json")
+    monkeypatch.setattr(A, "UNFINISHED", unfinished.Unfinished())  # each test is a process of its own

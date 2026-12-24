@@ -49,7 +49,7 @@ usage: airemove.py [PHOTO…] [--app A] [--id PHOTO_ID] [--variants N]   a photo
                                                              set-up, the models' folders
 A: lightcraft | chromaforge
 """
-import argparse, base64, collections, json, os, re, shutil, socket, subprocess, sys, threading, time, traceback, zlib
+import argparse, base64, collections, functools, json, os, re, shutil, socket, subprocess, sys, threading, time, traceback, zlib
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter
@@ -72,6 +72,7 @@ from i18n import _  # noqa: E402
 # runs as a script), the running app's control channel, the photo's orientations and masks
 from errors import Fail, Stopped  # noqa: E402
 from lc import LC  # noqa: E402
+from unfinished import UNFINISHED  # noqa: E402
 from geometry import (apply_t, feathered, grow, invert_t, match_orientation, rect_t, small,  # noqa: E402
                       transforms)
 
@@ -331,6 +332,16 @@ def mask_units(mask, w, h):
     return units if len(units) > 1 else None
 
 
+def not_cut(f):
+    """f runs to its end once started: the window and the panel wait for it before the process ends (unfinished.py)."""
+    @functools.wraps(f)
+    def whole(*a, **k):
+        with UNFINISHED.step():
+            return f(*a, **k)
+    return whole
+
+
+@not_cut
 def split_into_masks(lc, pid, mask, parts):
     """The app's mask replaced by one Object mask per part (the panel's "Split into masks"): "<name> 1", "<name> 2"…,
     each with the mask's adjustments; the mask itself deleted, the first part selected in the app. All of it one step
@@ -442,6 +453,22 @@ def wait_sam(lc):
         time.sleep(2)
 
 
+def put_back(lc, steps):
+    """The photo's own development, given back to the app: tried twice, and a failure is said (the photo would stay
+    without its crop and its lens corrections, its masks darker)."""
+    for __ in range(2):
+        try:
+            bad = [r for c, r in zip(steps, lc.run(steps))
+                   if not r.get("ok") and c["command"] in ("develop.merge", "mask.adjust")]
+        except Fail as e:
+            bad = [{"error": str(e).splitlines()[0]}]
+        if not bad:
+            return
+    raise Fail(_("{app} did not put the photo back as it was ({error}). Undo the steps named \"AI Remove\" in its "
+                 "History.", app=lc.name, error=bad[0].get("error")))
+
+
+@not_cut
 def render_neutral(lc, pid, info, base_png, targets=(), mask_png=None, lens_png=None):
     """base_png: the whole uncropped photo as developed, without lens corrections and geometry, 2400 px long; with
     targets, mask_png too: the same with those masks 4 stops darker (mask_from_renders tells them apart); with
@@ -472,7 +499,7 @@ def render_neutral(lc, pid, info, base_png, targets=(), mask_png=None, lens_png=
                            for m in targets]
         restore += [{"command": "develop.merge", "params": {"settings": saved, "label": "AI Remove (ripristino)"}},
                     {"command": "mask.select", "params": {"id": None}}]
-        lc.run(restore)
+        put_back(lc, restore)
 
 
 def lens_moves(optics):
@@ -1388,6 +1415,11 @@ def _held(attr):
     return property(lambda s: getattr(s.holder, attr), lambda s, engine: setattr(s.holder, attr, engine))
 
 
+def picks_of(removals):
+    return {r.id: (r.chosen_label(), getattr(r, "strength", None)) for r in removals
+            if not r.deleted and r.chosen is not None}
+
+
 class Session:
     """Everything for one photo: the export from LightCraft (or Chromaforge: self.lc.host), the removals, the
     engines, writing the result. self.raw is the photo's data, a RAW's or a picture's (open_source); dng_path /
@@ -1411,6 +1443,7 @@ class Session:
         self._area_lock = threading.RLock()  # the working sensor data and the areas rendered from it
         self._work_cfa, self._work_key = None, None
         self.dng_path, self.dng_id, self.restored = None, None, None
+        self.safe, self.written = {}, {}  # picks(): when the photo was read or last saved; in the result written here
         # the panel draws over the app's view, which has the photo's lens corrections: the photo is exported with them
         # too (work/lens.png, for the optics in lens_optics) and the warp measured from it (LensWarp, kept in lens)
         self.want_lens, self.lens_optics, self.lens = False, None, None
@@ -1455,6 +1488,7 @@ class Session:
         self.base_scale = self.base.width / ow
         log(f"orientation {self.t} (corr {score:.2f}) | gain {self.gain:.2f}")
         self.restore()
+        self.remember_saved()
 
     # -------------------------------------------------------------- project file (all patches, next to the raw)
     def restore(self):
@@ -1510,6 +1544,20 @@ class Session:
         self.restored = meta
         log(f"project reopened: {len(self.removals)} removals, saved {meta.get('saved')}"
             + (f", result {self.dng_path.name}" if self.dng_path else ""))
+
+    # -------------------------------------------------------------- saved or not
+    def picks(self):
+        """What the photo shows now: {removal's id: (its chosen variant's label, its strength)}."""
+        return picks_of(self.removals)
+
+    def remember_saved(self):
+        """What the photo shows now is safe, in its project or its result."""
+        self.safe = self.picks()
+
+    def unsaved(self):
+        """Whether the photo shows something its last save (or its project, reopened) does not have."""
+        now = self.picks()
+        return bool(now) and now != self.safe
 
     def result_named(self, path):
         """The project's result, by its name, next to the photo, as write_all names it (<stem>-AIRemove[-N] and the
@@ -1678,6 +1726,18 @@ class Session:
                 return i
         return None
 
+    def save_soon(self):
+        """save_project in the background; the process does not end before it is written."""
+        UNFINISHED.begin()
+
+        def run():
+            try:
+                self.save_project()
+            finally:
+                UNFINISHED.end()
+        threading.Thread(target=run, daemon=True).start()
+
+    @not_cut
     def save_project(self):
         with self._proj_lock:
             try:
@@ -2581,6 +2641,7 @@ class Session:
         path = getattr(self, "src_path", None) or self.file
         return (imagefile.format_of(path) if path else None) or "DNG"
 
+    @not_cut
     def write_all(self):
         """The photo with every removal's chosen fill, always into the same <stem>-AIRemove.dng (a picture: .jpg,
         .png… as the original): created, stacked and given the original's development the first time; afterwards
@@ -2592,6 +2653,7 @@ class Session:
         for r in rs:  # the areas of a reopened project, rendered now: not part of the save's time
             self.ensure_area(r)
         t0 = time.time()
+        picks = picks_of(rs)  # what is written: a variant chosen while it is, is not saved
         cfa = self.working_cfa()
         update = self.dng_path is not None and self.dng_path.exists()
         suffix = ".dng" if isinstance(self.raw, RawDNG) else self.src_path.suffix
@@ -2624,6 +2686,7 @@ class Session:
                 self.save_project()
                 raise
         self.dng_path, self.dng_id = out, nid
+        self.safe = self.written = picks
         self.save_project()
         measured("save", time.time() - t0)
         return out, nid, update
