@@ -64,8 +64,8 @@ import system
 import ui
 from progress import JobProgress
 from i18n import N_, _, _n
-from ui import (ACCENT, ACCENT_HI, BG, BTN, BTN_HI, CARD, CARD_HI, DIM, FG, GREEN, GREEN_HI, LINE, MODEL_NAMES, OFF,
-                PROMPT_MODE, SIDE, TABS, WARN, HintEntry, ModelPicker, Stepper, model_infos, model_meta, tab_of,
+from ui import (ACCENT, BG, BTN, BTN_HI, CARD, CARD_HI, DIM, FG, LINE, MODEL_NAMES, OK, PROMPT_MODE, RAIL, SIDE, TABS,
+                WARN, FlatButton, HintEntry, ModelPicker, Stepper, Tabs, model_infos, model_meta, next_step, tab_of,
                 tile_image)
 
 # the text field's label and grey hint for each kind of text (PROMPT_MODE): the window's own texts
@@ -221,6 +221,7 @@ class Panel(JobProgress):
         ui.check_fonts(r)  # the symbols in the texts: ui.glyphs()
         r.title("AI Remove")
         r.configure(bg=BG)
+        ui.dark_title(r)  # when it has one: not docked
         self.k = k = max(1.0, r.winfo_fpixels("1i") / 96.0)
         self.f_txt = ("Segoe UI", 9) if sys.platform == "win32" else ("Helvetica", 11)
         self.f_bold = (self.f_txt[0], self.f_txt[1], "bold")
@@ -254,13 +255,11 @@ class Panel(JobProgress):
         return ctypes.windll.user32.GetAncestor(self.root.winfo_id(), 2)  # GA_ROOT
 
     # -------------------------------------------------------------- layout: the design file's order, the window's words
-    def button(self, master, text, cmd, accent=False, small=False, green=False):
-        bg, fg = (ACCENT, "#1b1b1b") if accent else (GREEN, "#ffffff") if green else (BTN, FG)
-        return tk.Button(master, text=ui.glyphs(text), command=cmd, relief="flat", bd=0, cursor="hand2",
-                         font=self.f_bold if accent or green else (self.f_small if small else self.f_txt),
-                         bg=bg, fg=fg, activebackground=ACCENT_HI if accent else GREEN_HI if green else BTN_HI,
-                         activeforeground=fg, disabledforeground=OFF, padx=int(8 * self.k),
-                         pady=int((4 if small else 6) * self.k))
+    def button(self, master, text, cmd, kind="grey", small=False, bold=False):
+        """The window's button in the panel's sizes. kind: FlatButton.look's."""
+        return FlatButton(master, kind, text=ui.glyphs(text), command=cmd, padx=int(8 * self.k),
+                          pady=int((4 if small else 6) * self.k),
+                          font=self.f_bold if bold else self.f_small if small else self.f_txt)
 
     def head(self, master, text, right=None, command=None):
         """A part's title, as the window's sections: small capitals; on its right a note or a link."""
@@ -283,8 +282,9 @@ class Panel(JobProgress):
         st.theme_use("clam")
         st.configure("AI.Horizontal.TProgressbar", troughcolor=BTN, background=ACCENT, bordercolor=CARD,
                      lightcolor=ACCENT, darkcolor=ACCENT, thickness=max(3, int(4 * k)))
-        st.configure("AI.Horizontal.TScale", troughcolor="#3a3a3a", background=ACCENT, bordercolor=CARD,
-                     lightcolor=ACCENT, darkcolor=ACCENT, gripcount=0)
+        st.configure("AI.Horizontal.TScale", troughcolor=RAIL, background=FG, bordercolor=CARD, lightcolor=FG,
+                     darkcolor=FG, gripcount=0)
+        st.map("AI.Horizontal.TScale", background=[])
         st.configure("AI.Vertical.TScrollbar", troughcolor=CARD, background="#3a3a3a", bordercolor=CARD,
                      arrowcolor=DIM, lightcolor="#3a3a3a", darkcolor="#3a3a3a", gripcount=0, arrowsize=int(9 * k))
         outer = tk.Frame(r, bg=LINE)
@@ -294,7 +294,7 @@ class Panel(JobProgress):
         # the header: the panel moves by it, a double-click docks it again; the photo it works on
         head = self.header = tk.Frame(box, bg=CARD, cursor="fleur")
         head.pack(fill="x", padx=pad, pady=(pad, int(6 * k)))
-        title = tk.Label(head, text="AI Remove", font=self.f_bold, fg=ACCENT, bg=CARD, cursor="fleur")
+        title = tk.Label(head, text="AI Remove", font=self.f_bold, fg=FG, bg=CARD, cursor="fleur")
         title.pack(side="left")
         self.status_dot = tk.Label(head, text="●", font=self.f_small, fg=DIM, bg=CARD, cursor="fleur")
         self.status_dot.pack(side="left", padx=(int(5 * k), 0))
@@ -319,13 +319,8 @@ class Panel(JobProgress):
         wrap = self.width - 2 * pad - 4
 
         # 1 · the tabs
-        self.tabs = tk.Frame(body, bg=LINE)
-        self.tab_btns = {}
-        for i, (mode, (title_, __)) in enumerate(TABS.items()):
-            b = self.button(self.tabs, _(title_), lambda m=mode: self.set_mode(m))
-            b.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 1, 0))
-            self.tabs.columnconfigure(i, weight=1)
-            self.tab_btns[mode] = b
+        self.tabs = Tabs(body, self, {mode: _(title_) for mode, (title_, __) in TABS.items()}, self.set_mode)
+        self.tab_btns = self.tabs.btns
         # 2 · the selection: one of the photo's masks in the app — or, in Reflections, the whole photo
         self.sel_box = tk.Frame(body, bg=CARD)
         self.head(self.sel_box, _("Selection"), _("Follows the mask selected in {app}", app=self.host.name))
@@ -367,7 +362,7 @@ class Panel(JobProgress):
         self.count.pack(side="right")
         # 6 · the action; in Remove, a mask with nothing made of it yet can first be split, in the app, into one mask
         # per part (the window's "Split into parts", for the app's masks): each a selection here, with its own model
-        self.gen_btn = self.button(body, "", self.generate, accent=True)
+        self.gen_btn = self.button(body, "", self.generate, bold=True)
         self.split_btn = self.button(body, "✂  " + _("Split into masks in {app}: one per part", app=self.host.name),
                                      self.split_masks, small=True)
         # 7 · progress: one bar for the whole job, what it does, Stop (Esc)
@@ -422,7 +417,7 @@ class Panel(JobProgress):
         self.list_rows.pack(fill="x")
         # 11 · save, delete the removal shown, the full window
         self.bottom = tk.Frame(body, bg=CARD)
-        self.save_btn = self.button(self.bottom, _("Save to {app}", app=self.host.name), self.save, green=True)
+        self.save_btn = self.button(self.bottom, _("Save to {app}", app=self.host.name), self.save, bold=True)
         self.save_btn.pack(side="left", fill="x", expand=True)
         self.del_btn = self.button(self.bottom, _("Delete removal"), self.discard, small=True)
         self.del_btn.pack(side="left", padx=(int(4 * k), 0))
@@ -440,7 +435,7 @@ class Panel(JobProgress):
     def style_menu(self, m):
         m.configure(bg=BTN, fg=FG, activebackground=BTN_HI, activeforeground=FG, relief="flat", bd=0,
                     highlightthickness=0, font=self.f_txt, anchor="w")
-        m["menu"].configure(bg=CARD_HI, fg=FG, activebackground=ACCENT, activeforeground="#1b1b1b", font=self.f_txt)
+        m["menu"].configure(bg=CARD, fg=FG, activebackground=BTN_HI, activeforeground=FG, font=self.f_txt)
 
     @staticmethod
     def set_options(menu, var, options, keep=True):
@@ -506,9 +501,7 @@ class Panel(JobProgress):
 
     def set_mode(self, mode):
         self.mode, self.list_pick = mode, None
-        for m, b in self.tab_btns.items():
-            b.configure(bg=ACCENT if m == mode else BTN, fg="#1b1b1b" if m == mode else FG,
-                        activebackground=ACCENT if m == mode else BTN_HI)
+        self.tabs.show(mode)
         models = self.models_for(mode)
         meta = model_meta()  # its times from this PC's last runs: read again at each change of tab
         self.model_labels = {m: f"{n} · {u} · {t}" for m, (n, u, t) in meta.items()}
@@ -631,17 +624,22 @@ class Panel(JobProgress):
         listed = self.cur is not None and self.cur[0] is None  # chosen in the list: more for it, no mask needed
         has_sel = bool(self.mask_options()) or self.mode == "reflect" or listed
         on = bool(ready and has_sel and self.model_key() and can)
-        # off, the accent and green buttons are grey, as the window's (FlatButton): never dimmed text on a colour
-        self.gen_btn.configure(text=ui.glyphs(text), state="normal" if on else "disabled", bg=ACCENT if on else BTN)
+        self.gen_btn.configure(text=ui.glyphs(text), state="normal" if on else "disabled")
         s = self.session_for(self.photo[0])[1] if self.photo else None
-        on = bool(ready and s is not None and s.can_save())
-        self.save_btn.configure(state="normal" if on else "disabled", bg=GREEN if on else BTN,
+        save = bool(ready and s is not None and s.can_save())
+        self.save_btn.configure(state="normal" if save else "disabled",
                                 text=_("Update in {app}", app=self.host.name) if s and s.dng_path else
                                 _("Save to {app}", app=self.host.name))
+        # the next step in yellow, as in the window: a selection's first variants, then the save (more variants: grey)
+        step = next_step(on and not (self.cur is not None and self.cur[2].candidates), False, save and s.unsaved(),
+                         self.busy)
+        self.gen_btn.look("accent" if step == "act" else "grey")
+        self.gen_btn.configure(font=self.f_txt if self.cur is not None and self.cur[2].candidates else self.f_bold)
+        self.save_btn.look("accent" if step == "save" else "grey")
         self.del_btn.configure(state="normal" if self.cur is not None and ready else "disabled")
         self.split_btn.configure(state="normal" if ready else "disabled")
         self.full_btn.configure(state="normal" if ready else "disabled")
-        self.status_dot.configure(fg=ACCENT if self.busy else ("#4a9c63" if self.photo else DIM))
+        self.status_dot.configure(fg=ACCENT if self.busy else (OK if self.photo else DIM))
         if self.busy and not self.stop_btn.winfo_manager():
             self.stop_btn.pack(side="right")
         elif not self.busy:
@@ -835,6 +833,7 @@ class Panel(JobProgress):
                 self.job = {"label": label, "total": total, "t0": now, "mode": "timed", "base": 0.0, "secs": 1.0,
                             "t_part": now, "exact": 0.0}
                 self.bar.pack(fill="x", side="top")
+                self.status.configure(fg=FG)  # what it is doing, until "done"
             elif kind == "job_total":
                 self.on_job_total(data)
             elif kind == "job_part":
@@ -1258,7 +1257,7 @@ class Panel(JobProgress):
 
     def variant_menu(self, e, i):
         """Right-click on a variant: a menu to delete it, as in the window."""
-        m = tk.Menu(self.root, tearoff=0, bg=CARD, fg=FG, activebackground=ACCENT, activeforeground="#1b1b1b", bd=0,
+        m = tk.Menu(self.root, tearoff=0, bg=CARD, fg=FG, activebackground=BTN_HI, activeforeground=FG, bd=0,
                     relief="flat", font=self.f_small)
         m.add_command(label=_("Delete variant"), command=lambda: self.delete_variant(i))
         m.tk_popup(e.x_root, e.y_root)

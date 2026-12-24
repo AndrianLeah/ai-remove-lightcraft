@@ -368,6 +368,7 @@ class Window:
         self.f_title = (fam, base + 4, "bold")
         top.title(_("AI Remove — Settings"))
         top.configure(bg=ui.BG)
+        ui.dark_title(top)
         top.minsize(int(560 * k), int(420 * k))
         top.geometry(f"{int(720 * k)}x{int(min(820 * k, top.winfo_screenheight() * 0.85))}")
         if master is not None:
@@ -408,13 +409,9 @@ class Window:
 
     # -------------------------------------------------------------- layout
     def button(self, master, text, cmd, accent=False, small=True):
-        ui = self.ui
-        bg, fg, hi = (ui.ACCENT, "#1b1b1b", ui.ACCENT_HI) if accent else (ui.BTN, ui.FG, ui.BTN_HI)
-        b = ui.Button(master, text=ui.glyphs(text), command=cmd, relief="flat", bd=0, cursor="hand2",  # macOS: a Label
-                           font=self.f_bold if accent else (self.f_small if small else self.f_txt), bg=bg, fg=fg,
-                           activebackground=hi, activeforeground=fg, disabledforeground=ui.OFF,
-                           padx=int(9 * self.k), pady=int(3 * self.k))
-        return b
+        return self.ui.FlatButton(master, "accent" if accent else "grey", text=self.ui.glyphs(text), command=cmd,
+                                  font=self.f_bold if accent else (self.f_small if small else self.f_txt),
+                                  padx=int(9 * self.k), pady=int(3 * self.k))
 
     def label(self, master, text, fg=None, font=None, wrap=0, **kw):
         ui = self.ui
@@ -427,7 +424,7 @@ class Window:
         pad = int(16 * k)
         head = tk.Frame(self.top, bg=ui.BG)
         head.pack(fill="x", padx=pad, pady=(pad, int(4 * k)))
-        self.label(head, _("Settings"), fg=ui.ACCENT, font=self.f_title, bg=ui.BG).pack(side="left")
+        self.label(head, _("Settings"), font=self.f_title, bg=ui.BG).pack(side="left")
         self.label(head, f"AI Remove {system.VERSION}", fg=ui.DIM, font=self.f_small, bg=ui.BG).pack(
             side="left", padx=(int(10 * k), 0), anchor="s")
         where = self.label(self.top, _("Every change is saved at once in {file}", file=system.CONFIG_FILE), fg=ui.DIM,
@@ -521,7 +518,7 @@ class Window:
         if not a["app"] and not a["running"]:
             state, fg = _("not found on this computer"), ui.WARN
         elif a["answers"]:
-            state, fg = _("open · answers on port {port}", port=a["port"]), ui.GREEN_HI
+            state, fg = _("open · answers on port {port}", port=a["port"]), ui.OK
         elif a["running"]:
             state, fg = _("open · does not answer on port {port}", port=a["port"]), ui.WARN
         else:
@@ -568,7 +565,7 @@ class Window:
         act = tk.Frame(box, bg=ui.CARD)
         act.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(int(8 * k), 0))
         b = self.button(act, _("Set up again") if a["configured"] else _("Set up {app}", app=h.name),
-                        lambda h=h: self.do("setup", h), accent=True)
+                        lambda h=h: self.do("setup", h), accent=not a["configured"])  # yellow: still to do
         b.pack(side="left")
         if busy:
             b.configure(state="disabled", text=_("Setting up…"))
@@ -616,8 +613,8 @@ class Window:
         """The programs found (installed, running), a file, a folder to search, or back to automatic."""
         tk, ui = self.tk, self.ui
         a = self.apps.get(h.key) or {}
-        m = tk.Menu(self.top, tearoff=0, bg=ui.CARD, fg=ui.FG, activebackground=ui.ACCENT,
-                    activeforeground="#1b1b1b", bd=0, relief="flat", font=self.f_small)
+        m = tk.Menu(self.top, tearoff=0, bg=ui.CARD, fg=ui.FG, activebackground=ui.BTN_HI, activeforeground=ui.FG,
+                    bd=0, relief="flat", font=self.f_small)
         for p, how in a.get("apps") or []:
             mark = ui.glyphs("✓  ") if _same(p, a.get("app")) else "     "
             m.add_command(label=f"{mark}{p}   ({_(HOW.get(how, how), variable='')})",
@@ -738,7 +735,7 @@ class Window:
                 elif ev[0] == "note":
                     __, key, state, msg, lines = ev
                     ui = self.ui
-                    fg = {"done": ui.GREEN_HI, "failed": ui.WARN}.get(state, ui.ACCENT)
+                    fg = ui.OK if state == "done" else ui.WARN  # not done, or something left for the user to do
                     extra = [x for x in lines if x and x not in msg]
                     if state == "done" and key != "models" and system.host_named(key) is not None and \
                             system.host_named(key).running():

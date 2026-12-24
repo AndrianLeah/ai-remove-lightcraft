@@ -78,6 +78,7 @@ class App(JobProgress):
         self.THUMB, self.ROWTHUMB = (self.side_w - int(96 * k)) // 2, int(52 * k)
         r.title("AI Remove")
         r.configure(bg=BG)
+        dark_title(r)
         r.protocol("WM_DELETE_WINDOW", self.cancel)
         self._build()
         self.apply_start()
@@ -115,18 +116,9 @@ class App(JobProgress):
 
     # ------------------------------------------------------------------------------------------ layout
     def button(self, parent, text, cmd, kind="grey", small=False, **kw):
-        """Flat button with a hover colour. kind: grey | accent | green | ghost."""
-        bg, fg, hi = {"grey": (BTN, FG, BTN_HI), "accent": (ACCENT, "#1b1b1b", ACCENT_HI),
-                      "green": (GREEN, "#ffffff", GREEN_HI), "ghost": (SIDE, DIM, CARD)}[kind]
-        b = FlatButton(parent, text=glyphs(text), command=cmd, bg=bg, fg=fg, activebackground=hi, activeforeground=fg,
-                       relief="flat", bd=0, cursor="hand2", font=self.f_small if small else self.f_txt,
-                       padx=int(12 * self.k), pady=int((4 if small else 7) * self.k), disabledforeground=OFF,
-                       **kw)
-        b._bg, b._hi = bg, hi
-        b._off = BTN if kind in ("accent", "green") else bg  # its colour when disabled (FlatButton)
-        b.bind("<Enter>", lambda e: b.configure(bg=b._hi) if str(b["state"]) == "normal" else None)
-        b.bind("<Leave>", lambda e: b.configure(bg=b._bg))
-        return b
+        """A FlatButton in the window's sizes. kind: FlatButton.look's."""
+        return FlatButton(parent, kind, text=glyphs(text), command=cmd, font=self.f_small if small else self.f_txt,
+                          padx=int(12 * self.k), pady=int((4 if small else 7) * self.k), **kw)
 
     def font(self, size, bold=False):
         """The system's UI font: Segoe UI on Windows, the San Francisco / Helvetica family on a Mac, the desktop's
@@ -232,8 +224,9 @@ class App(JobProgress):
         st.configure("AI.Vertical.TScrollbar", troughcolor=CARD, background="#3a3a3a", bordercolor=CARD,
                      arrowcolor=DIM, lightcolor="#3a3a3a", darkcolor="#3a3a3a", gripcount=0, arrowsize=int(9 * k))
         st.map("AI.Vertical.TScrollbar", background=[("active", "#4a4a4a")])
-        st.configure("AI.Horizontal.TScale", troughcolor="#3a3a3a", background=ACCENT, bordercolor=CARD,
-                     lightcolor=ACCENT, darkcolor=ACCENT, gripcount=0)
+        st.configure("AI.Horizontal.TScale", troughcolor=RAIL, background=FG, bordercolor=CARD, lightcolor=FG,
+                     darkcolor=FG, gripcount=0)  # grey: it sets something, it is not the next step
+        st.map("AI.Horizontal.TScale", background=[])
         r.configure(bg=BG)
         # small enough for a laptop at 125-150 %: the side panel scrolls (Panel), the header takes two rows (fit_header)
         r.minsize(min(int(840 * k), int(0.95 * r.winfo_screenwidth())),
@@ -249,7 +242,7 @@ class App(JobProgress):
         row.pack(fill="x", padx=int(16 * k), pady=(int(5 * k), int(8 * k)))
         # shown while something is generated: the first variant may be the one, no need to wait for the others
         self.stop_btn = self.button(row, "■  " + _("Stop") + "  (Esc)", self.stop_jobs, small=True)
-        self.status = tk.Label(row, text="", font=self.f_small, fg=ACCENT, bg=BG)
+        self.status = tk.Label(row, text="", font=self.f_small, fg=DIM, bg=BG)
         self.status.pack(side="left")
         self.hint_lbl = tk.Label(row, text="", font=self.f_small, fg=DIM, bg=BG)
         self.hint_lbl.pack(side="right")
@@ -271,14 +264,9 @@ class App(JobProgress):
 
         # Remove, Fill or Reflections, on top as in the panel: each tab its models (TABS); a tab with one model shows
         # it on the model's line, with no menu
-        tabs = tk.Frame(sp, bg=LINE)
-        tabs.pack(fill="x", pady=(int(14 * k), 0))
-        self.tab, self.tab_btns = None, {}
-        for i, (tab, (title, __)) in enumerate(TABS.items()):
-            b = self.button(tabs, _(title), lambda t=tab: self.set_tab(t))
-            b.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 1, 0))
-            tabs.columnconfigure(i, weight=1)
-            self.tab_btns[tab] = b
+        self.tabs = Tabs(sp, self, {tab: _(title) for tab, (title, __) in TABS.items()}, self.set_tab)
+        self.tabs.pack(fill="x", pady=(int(10 * k), 0))
+        self.tab, self.tab_btns = None, self.tabs.btns
         _hdr, sel = self.section(sp, _("Selection"))
         seg = tk.Frame(sel, bg=LINE)
         seg.pack(fill="x")
@@ -416,7 +404,7 @@ class App(JobProgress):
                                 wraplength=self.side_w - int(56 * k))
         self.hd_note.pack(fill="x", pady=(int(5 * k), 0))
 
-        self.save_btn = self.button(foot, self.save_label(), self.save, kind="green")
+        self.save_btn = self.button(foot, self.save_label(), self.save)
         self.save_btn.configure(state="disabled", font=self.f_bold)
         self.save_btn.pack(fill="x")
         self.button(foot, _("Back to the panel") if self.on_close else _("Close"), self.cancel, kind="ghost",
@@ -434,7 +422,7 @@ class App(JobProgress):
         self.head_l.pack(side="left", fill="x", expand=True)
         self.head_one_row = True
         head = self.head_l
-        self.app_lbl = tk.Label(head, text="AI Remove", font=self.font(13, True), fg=ACCENT, bg=BG)
+        self.app_lbl = tk.Label(head, text="AI Remove", font=self.font(13, True), fg=FG, bg=BG)
         self.app_lbl.pack(side="left")
         # the version, quiet, on the title's baseline: what the user reports and compares with the releases page
         self.version_lbl = tk.Label(head, text=A.system.VERSION, font=self.f_small, fg=DIM, bg=BG)
@@ -443,7 +431,7 @@ class App(JobProgress):
         repo = self.repo_lbl = tk.Label(head, text=glyphs("ⓘ  GitHub"), font=self.f_small, fg=DIM, bg=BG,
                                         cursor="hand2")
         repo.pack(side="left", anchor="s", padx=(int(10 * k), 0), pady=(0, int(2 * k)))
-        repo.bind("<Enter>", lambda e: repo.configure(fg=ACCENT))
+        repo.bind("<Enter>", lambda e: repo.configure(fg=FG))
         repo.bind("<Leave>", lambda e: repo.configure(fg=DIM))
         repo.bind("<Button-1>", lambda e: (webbrowser.open(f"https://github.com/{A.system.REPO}"), self.status.configure(
             text=_("AI Remove on GitHub: the code, the releases and where to report a problem"))))
@@ -451,7 +439,7 @@ class App(JobProgress):
         self.open_btn = self.button(head, _("Open photo…"), self.open_other, small=True)
         if self.s.standalone:  # opened from LightCraft, the photo is LightCraft's: another one is chosen there
             self.open_btn.pack(side="left", padx=(int(14 * k), 0))
-        self.title = tk.Label(head, text="", font=self.font(13), fg=FG, bg=BG)
+        self.title = tk.Label(head, text="", font=self.font(13), fg=DIM, bg=BG)  # FG once it is read (on_base)
         self.title.pack(side="left", padx=(int(12 * k), 0))
         self.mode_lbl = tk.Label(head, text="", font=self.f_small, fg=DIM, bg=BG)  # a photo opened on its own says so
         self.mode_lbl.pack(side="left", anchor="s", padx=(int(8 * k), 0), pady=(0, int(2 * k)))
@@ -477,7 +465,7 @@ class App(JobProgress):
         self.settings_btn.pack(side="left", padx=(int(6 * k), 0))
         self.settings_btn.bind("<Enter>", lambda e: self.status.configure(
             text=_("Settings: where LightCraft, Chromaforge and the models are; the apps' set-up")), add="+")
-        self.lang_menu = tk.Menu(r, tearoff=0, bg=CARD, fg=FG, activebackground=ACCENT, activeforeground="#1b1b1b",
+        self.lang_menu = tk.Menu(r, tearoff=0, bg=CARD, fg=FG, activebackground=BTN_HI, activeforeground=FG,
                                  selectcolor=ACCENT, bd=0, relief="flat", font=self.f_small)
         self.lang_menu.add_radiobutton(label=_("Auto (as {app})", app=self.s.app), value="auto", variable=self.lang_code,
                                        command=self.on_language)
@@ -587,11 +575,9 @@ class App(JobProgress):
             last = A.setting("model_remove", A.setting("model"))  # the Remove tab's, also the panel's
             model = last if last in keys else ("rorem" if "rorem" in keys else keys[0])
         self.tab = tab
+        self.tabs.show(tab)
         for t, b in self.tab_btns.items():
-            on = t == tab
-            b._bg, b._hi = (ACCENT, ACCENT_HI) if on else (BTN, BTN_HI)
-            b.configure(bg=b._bg, fg="#1b1b1b" if on else FG, activebackground=b._hi,
-                        state="normal" if any(m in self.model_keys() for m in TABS[t][1]) else "disabled")
+            b.configure(state="normal" if any(m in self.model_keys() for m in TABS[t][1]) else "disabled")
         self.picker.set_models(self.model_meta, keys)
         if len(keys) > 1:
             self.model_lbl.configure(text=_("Model"), fg=DIM)
@@ -719,10 +705,10 @@ class App(JobProgress):
         on = r is not None and not r.deleted and not self.writing
         reflect = m in A.REFLECTION_MODELS
         n = 1 if m == "lama" or reflect else int(self.count.get())
-        first = on and self.waiting(r) and r.kind() == A.model_kind(m)  # a part that waits: its first variants, the
-        # main action. DAI makes one result per removal (its strength is the slider under it) and takes nothing off a
-        # fill, nor does a fill go on a reflection removal; something new drawn gets only more of its kind, and its
-        # kind goes on no removal: no button, but for a removal not made yet (stopped)
+        first = on and self.waiting(r) and r.kind() == A.model_kind(m)  # a part that waits: its first variants
+        # DAI makes one result per removal (its strength is the slider under it) and takes nothing off a fill, nor does
+        # a fill go on a reflection removal; something new drawn gets only more of its kind, and its kind goes on no
+        # removal: no button, but for a removal not made yet (stopped)
         b = self.more_btn
         if (reflect or (on and (r.reflects() or r.kind() != A.model_kind(m)))) and not first:
             b.pack_forget()
@@ -737,10 +723,7 @@ class App(JobProgress):
             else:
                 text = "＋  " + _n("{n} more for #{id} with {model}", "{n} more for #{id} with {model}", n, id=r.id,
                                    model=_(MODEL_NAMES[m]))
-            accent = first and on  # dark text on the accent colour: never greyed out on it
-            b._bg, b._hi = (ACCENT, ACCENT_HI) if accent else (BTN, BTN_HI)
-            b.configure(text=glyphs(text), state="normal" if on else "disabled", bg=b._bg, activebackground=b._hi,
-                        fg="#1b1b1b" if accent else FG, font=self.f_bold if accent else self.f_small)
+            b.configure(text=glyphs(text), state="normal" if on else "disabled")
             if not b.winfo_manager():
                 b.pack(fill="x", pady=(int(6 * self.k), 0),
                        after=self.split_btn if self.split_btn.winfo_manager() else self.gen_btn)
@@ -752,6 +735,20 @@ class App(JobProgress):
                               self.split_btn if self.split_btn.winfo_manager() else self.gen_btn)
         else:
             self.all_btn.pack_forget()
+        self.show_next(first)
+
+    def show_next(self, waiting):
+        """The next step's button in yellow, the others grey (uitheme.next_step). waiting: the removal shown is a part
+        whose first variants more_btn makes."""
+        if not hasattr(self, "save_btn"):  # while the window is being built
+            return
+        whole = self.model_key() in A.REFLECTION_MODELS and not self.sel.any()  # the whole photo's reflections: the
+        act = str(self.gen_btn["state"]) == "normal" and not (  # step to take until they are taken off (or being)
+            whole and (self.busy or any(x.reflects() for x in self.s.removals if not x.deleted)))
+        step = next_step(act, waiting, str(self.save_btn["state"]) == "normal" and self.dng_dirty, self.busy)
+        for b, mine in ((self.gen_btn, "act"), (self.more_btn, "part"), (self.save_btn, "save")):
+            b.look("accent" if step == mine else "grey")
+        self.more_btn.configure(font=self.f_bold if step == "part" else self.f_small)
 
     def waiting(self, r):
         """Whether r is a part that waits for its model: split (or its making stopped), never generated, not queued
@@ -1119,15 +1116,17 @@ class App(JobProgress):
 
     def on_task(self, text):
         self.task, self.task_t0 = text, time.time()
+        self.status.configure(fg=FG)
 
     def set_idle_status(self, text):
         self.task, self.job = "", None
         self.bar.configure(value=0)
-        self.status.configure(text=text)
+        self.status.configure(text=text, fg=DIM)
 
     def on_job_start(self, data):
         label, total = data
         self.busy = True
+        self.status.configure(fg=FG)  # what it is doing, until set_idle_status
         self.job = {"label": label, "total": total, "t0": time.time(), "mode": "timed", "base": 0.0, "secs": 1.0,
                     "t_part": time.time(), "exact": 0.0}
         if label != self.save_task():  # a save is not stopped
@@ -1153,7 +1152,7 @@ class App(JobProgress):
             return
         version, url = found
         lbl = tk.Label(self.head, text="↑  " + _("AI Remove {version} is out", version=version), font=self.f_small,
-                       fg=ACCENT, bg=BG, cursor="hand2")
+                       fg=FG, bg=BG, cursor="hand2")
         lbl.pack(side="right", padx=(0, int(14 * self.k)))
         lbl.bind("<Button-1>", lambda e: (webbrowser.open(url), self.status.configure(text=_(
             "To update, run the new version's installer: it keeps your models and your projects"))))
@@ -1228,6 +1227,7 @@ class App(JobProgress):
             inside[int(rc["y0"] * h):int(np.ceil(rc["y1"] * h)), int(rc["x0"] * w):int(np.ceil(rc["x1"] * w))] = True
             self.dim = ~inside
         self.base_ok = True
+        self.title.configure(fg=FG)
         self.comp, self.comp_key = None, None
         self.canvas_sel.delete("msg")
         self.canvas_sel.update_idletasks()
@@ -1444,7 +1444,7 @@ class App(JobProgress):
             if len(ys) == 0:
                 continue
             x, y = self.zsel.to_canvas(xs.mean() * 4, ys.min() * 4)
-            col = "#e8c35a" if r is self.cur else WARN if self.waiting(r) else "#f0f0f0"
+            col = ACCENT if r is self.cur else WARN if self.waiting(r) else "#f0f0f0"
             c.create_text(x + 1, y - 9, text=f"#{r.id}", fill="#000000", font=self.font(11, True), tags="labels")
             c.create_text(x, y - 10, text=f"#{r.id}", fill=col, font=self.font(11, True), tags="labels")
 
@@ -1611,7 +1611,7 @@ class App(JobProgress):
 
     def variant_menu(self, e, i):
         """Right-click on a variant: a menu to delete it."""
-        m = tk.Menu(self.root, tearoff=0, bg=CARD, fg=FG, activebackground=ACCENT, activeforeground="#1b1b1b", bd=0,
+        m = tk.Menu(self.root, tearoff=0, bg=CARD, fg=FG, activebackground=BTN_HI, activeforeground=FG, bd=0,
                     relief="flat", font=self.f_small)
         m.add_command(label=_("Delete variant"), command=lambda: self.delete_variant(i))
         m.tk_popup(e.x_root, e.y_root)
@@ -1857,9 +1857,7 @@ class App(JobProgress):
     def set_tool(self, name):
         self.tool = name
         for n, b in self.tool_btns.items():
-            on = n == name
-            b._bg, b._hi = (ACCENT, ACCENT_HI) if on else (BTN, BTN_HI)
-            b.configure(bg=b._bg, fg="#1b1b1b" if on else FG, activebackground=b._hi)
+            b.look("tool" if n == name else "grey")
         self.size_lbl.configure(text=num(self.brush * 100, 1) + " %")
         if not getattr(self, "_scale_busy", False):
             self._scale_busy = True
@@ -2385,7 +2383,7 @@ class App(JobProgress):
             A.system.hard_exit(0)  # do not wait for work on the GPU (nor for ROCm's shutdown, which can hang)
 
 
-ACCENT_RGB = (232, 195, 90)
+ACCENT_RGB = tuple(int(ACCENT[i:i + 2], 16) for i in (1, 3, 5))
 
 
 def run(session, args):

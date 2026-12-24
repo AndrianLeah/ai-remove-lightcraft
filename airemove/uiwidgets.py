@@ -265,8 +265,27 @@ Button = LabelButton if MAC else tk.Button  # the window's buttons (and the Sett
 
 
 class FlatButton(Button):
-    """App.button's: its colour follows its state. Disabled, a coloured one (accent, green) turns grey (_off), its
-    text dimmed on it: dimmed on the colour itself it could not be read."""
+    """The windows' button (the window's, the panel's, Settings'), with a hover colour. What it is now is its look():
+    "grey"; "accent", the next step; "ghost", quiet, on the colour under it; "tool", the active tool; "tab", the open
+    tab. Disabled, an accent one turns grey, its text dimmed on it: dimmed on the colour itself it could not be read."""
+
+    def __init__(self, master, kind="grey", **kw):
+        super().__init__(master, relief="flat", bd=0, cursor="hand2", disabledforeground=OFF, **kw)
+        self.kind, self._under = None, str(master.cget("bg"))
+        self.look(kind)
+        self.bind("<Enter>", lambda e: self.configure(bg=self._hi) if str(self["state"]) == "normal" else None)
+        self.bind("<Leave>", lambda e: self.configure(bg=self._bg))
+
+    def look(self, kind):
+        """Another of its kinds, from now on."""
+        if kind == self.kind:
+            return
+        self.kind = kind
+        self._bg, fg, self._hi = {
+            "grey": (BTN, FG, BTN_HI), "accent": (ACCENT, ON_ACCENT, ACCENT_HI), "ghost": (self._under, DIM, CARD),
+            "tool": (ACCENT_SOFT, ACCENT, ACCENT_SOFT), "tab": (self._under, FG, self._under)}[kind]
+        self._off = BTN if kind == "accent" else self._bg  # its colour when disabled
+        self.configure(bg=self._bg, fg=fg, activebackground=self._hi, activeforeground=fg)
 
     def configure(self, cnf=None, **kw):
         out = super().configure(cnf, **kw)
@@ -278,6 +297,28 @@ class FlatButton(Button):
         return out
 
     config = configure
+
+
+class Tabs(tk.Frame):
+    """Remove, Fill, Reflections: a row of buttons as wide as each other, a line under them, yellow under the open one.
+    app: the window or the panel (its button(), fonts and scale); btns: name -> button."""
+
+    def __init__(self, master, app, titles, command):
+        super().__init__(master, bg=master.cget("bg"))
+        self.app, self.btns, self.lines = app, {}, {}
+        for i, (name, title) in enumerate(titles.items()):
+            b = self.btns[name] = app.button(self, title, lambda n=name: command(n), kind="ghost")
+            b.grid(row=0, column=i, sticky="nsew")
+            line = self.lines[name] = tk.Frame(self, bg=LINE, height=max(2, int(2 * app.k)))
+            line.grid(row=1, column=i, sticky="ew")
+            self.columnconfigure(i, weight=1, uniform="tab")
+
+    def show(self, name):
+        """That one is the open one."""
+        for n, b in self.btns.items():
+            b.look("tab" if n == name else "ghost")
+            b.configure(font=self.app.f_bold if n == name else self.app.f_txt)
+            self.lines[n].configure(bg=ACCENT if n == name else LINE)
 
 
 class HintEntry(tk.Entry):

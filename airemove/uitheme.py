@@ -95,16 +95,54 @@ def bring_to_front(root):
         except Exception:
             pass
 
-BG, SIDE, CARD, CARD_HI, LINE, CANVAS = "#141414", "#1b1b1b", "#232323", "#2c2c2c", "#303030", "#0e0e0e"
-BTN, BTN_HI, FG, DIM = "#2f2f2f", "#3c3c3c", "#ececec", "#8e8e8e"
-ACCENT, ACCENT_HI, GREEN, GREEN_HI = "#e8c35a", "#f2d27a", "#3d8a55", "#4a9c63"
+def dark_title(top):
+    """Windows 10 and 11: top's title bar dark as the window (a white one is the brightest thing over the photo); on
+    Windows 11 in the window's own colour. The Mac's and Linux's stay the system's. Again at each <Map>: Tk makes the
+    window anew when it gets or loses its frame (overrideredirect), and the new one is white."""
+    if not WIN:
+        return
+
+    def paint(e=None):
+        if e is not None and e.widget is not top:  # a widget inside it
+            return
+        try:
+            hwnd = ctypes.c_void_p(ctypes.windll.user32.GetAncestor(ctypes.c_void_p(top.winfo_id()), 2))  # GA_ROOT
+
+            def tell(attribute, value):
+                return ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attribute, ctypes.byref(ctypes.c_int(value)), 4)
+            if tell(20, 1):  # DWMWA_USE_IMMERSIVE_DARK_MODE; refused: its number on Windows 10 before 20H1
+                tell(19, 1)
+            r, g, b = (int(BG[i:i + 2], 16) for i in (1, 3, 5))
+            tell(35, r | g << 8 | b << 16)  # DWMWA_CAPTION_COLOR (Windows 11; refused before it)
+            # Windows 10 draws the bar again only when told: no move, no size, no order, not active, frame changed
+            ctypes.windll.user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x1 | 0x2 | 0x4 | 0x10 | 0x20)
+        except (AttributeError, OSError, tk.TclError):  # without it the bar stays white, nothing else
+            pass
+    top.bind("<Map>", paint, add="+")
+
+
+# The look, "Clean darkroom": neutral greys around the photo, the brand's yellow (the icon's) for two things only, what
+# is active (the open tab, the tool, the chosen variant) and the next step (next_step).
+BG, SIDE, CARD, CARD_HI, LINE, CANVAS = "#141414", "#1b1b1b", "#242424", "#2c2c2c", "#303030", "#0e0e0e"
+BTN, BTN_HI, FG, DIM = "#2c2c2c", "#383838", "#ececec", "#a3a3a3"
+ACCENT, ACCENT_HI, ON_ACCENT = "#f5c518", "#ffd84a", "#141414"  # ON_ACCENT: the text on it
+ACCENT_SOFT = "#38311a"  # behind the active tool, whose text is ACCENT
+RAIL = "#505050"  # a slider's track, a scrollbar's thumb
+OK = "#74c08a"  # an app that answers, what went well
 WARN = "#e8955a"  # what a model is not for (model_caveat)
-OFF = "#8a8a8a"  # a disabled button's or field's text: dimmer than FG, still readable on BTN (3.8:1)
+OFF = "#8a8a8a"  # a disabled button's or field's text: dimmer than FG, still readable on BTN (4:1)
 WAITING_RGB = (235, 120, 90)  # the outline of a part still waiting for its model ("Split selection")
 PANEL = CARD
 RED = (235, 64, 52)
 SHADOW_RGB = (56, 198, 244)  # the selection's shadow part ("Include the shadow")
 WHITE = (240, 240, 240)
+
+def next_step(act, waiting, unsaved, busy):
+    """Which button is yellow, one at most: what the user would press now. "act" (the main action has something to work
+    on), else "part" (a part waits for its first variants), else "save" (something chosen is not saved yet; not while
+    variants are being made), else None."""
+    return "act" if act else "part" if waiting else "save" if unsaved and not busy else None
+
 
 def elide(text, font, width):
     """text shortened in the middle with "…" to fit `width` pixels in `font` (a file name keeps its extension);
