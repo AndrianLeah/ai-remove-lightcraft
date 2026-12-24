@@ -9,8 +9,10 @@ Python. DIR's app code is imported; the Session is a stand-in (no photo yet, no 
     HEAD_HYSTERESIS px wider; widths wavering inside that band change nothing, a width going back and forth across one
     of its edges changes it once;
   - opened from the panel (master, on_close), back to the panel and reopened (reopen): zoomed again, the top bar still;
-  - the buttons (#66): Labels on macOS, in the window's colours (Aqua draws a Button its own grey), and a LabelButton
-    behaves as a button on every system;
+  - the buttons (#66): drawn by AI Remove, in the window's colours (Aqua draws a Button its own grey), and they behave
+    as buttons on every system;
+  - the slider and the scrollbar: the thumb dragged, a press on the rail, the keys; the bar there only when needed;
+  - the boxes: round corners, a field, a removal's row, the chosen variant's tile, the raccoon while there is no photo;
   - the symbols in the texts (#69), where Tk draws with the X server's own fonts (Linux): each drawn at every size, not
     the server's dotted box (symbols()).
 One Tk for the whole test, the app's own window's (macOS's Tk does not take a second one, nor a new one after it): the
@@ -56,31 +58,31 @@ def session():
 
 def buttons(tk, ui, app, r):
     """The window's buttons (#66): on macOS Tk's Aqua theme draws a Button as the system's own, light grey whatever
-    bg says, and the window's light text could not be read on it; there they are Labels (ui.LabelButton), in the
-    colours asked for. And a LabelButton behaves as a button, here on every system: its command on a click released
-    over it, not on one released outside it nor when it is disabled; command set and read again, invoke()."""
-    b = app.lang_btn  # one of the window's own (App.button)
-    want = "Label" if ui.MAC else "Button"
-    expect(b.winfo_class() == want and str(b.cget("bg")).lower() == ui.BTN.lower(),
-           f"the window's buttons are {want}s, in the window's colours (bg {b.cget('bg')}, text {b.cget('fg')})")
+    bg says, and the window's light text could not be read on it. So they are drawn (ui.FlatButton), here on every
+    system: the text and the icons there, in the colours asked for; the command on a click released over it, not on one
+    released outside it nor when it is disabled; command set and read again, invoke()."""
+    b = app.lang_btn  # one of the window's own (App.button): a text and an icon
+    drawn = [b.type(i) for i in b.find_all()]
+    expect(isinstance(b, ui.FlatButton) and str(b.cget("bg")).lower() == ui.BTN.lower() and "text" in drawn
+           and "image" in drawn,
+           f"the window's buttons are drawn, in the window's colours (bg {b.cget('bg')}, text {b.cget('fg')}: {drawn})")
     calls = []
     top = tk.Toplevel(r)
-    lb = ui.LabelButton(top, text="Undo", command=lambda: calls.append(1), bg=ui.BTN, fg=ui.FG,
-                        disabledforeground=ui.OFF, overrelief="raised", repeatdelay=0, padx=12, pady=7)
+    lb = ui.FlatButton(top, text="Undo", icon="undo", command=lambda: calls.append(1))
     lb.pack()
     for _ in range(300):  # shown (wait_visibility can miss its event on Windows and never return)
         top.update()
         if lb.winfo_viewable():
             break
         time.sleep(0.01)
-    expect(lb.winfo_viewable() and lb.winfo_class() == "Label", "a LabelButton is shown, a Label")
+    expect(lb.winfo_viewable() and lb.winfo_width() > 30, f"a button is shown, {lb.winfo_width()} px wide")
 
     def click(x=3, y=3, rx=None):
         lb.event_generate("<ButtonPress-1>", x=x, y=y)
         lb.event_generate("<ButtonRelease-1>", x=x if rx is None else rx, y=y)
         top.update()
     click()
-    expect(calls == [1], "a LabelButton runs its command on a click released over it")
+    expect(calls == [1], "it runs its command on a click released over it")
     click(rx=-20)
     expect(calls == [1], "a press released outside it runs nothing")
     lb.configure(state="disabled")
@@ -95,6 +97,87 @@ def buttons(tk, ui, app, r):
     expect(calls == [1, 2, 2] and lb.configure("command")[-1] is lb.cget("command")
            and lb.configure("bg")[-1].lower() == ui.BTN.lower(),
            "invoke() runs it; configure(option) answers as a Button's")
+    top.destroy()
+
+
+def sliders(tk, ui, r):
+    """The slider (ui.Slider), which answers as a ttk.Scale, and the scrollbar (ui.ScrollBar)."""
+    seen = []
+    top = tk.Toplevel(r)
+    s = ui.Slider(top, command=seen.append)
+    s.pack(fill="x")
+    sc = ui.Scroll(top, height=60, width=200)
+    sc.pack()
+    box = tk.Frame(sc.inner, height=40, width=10)
+    box.pack()
+    top.geometry("300x120")
+    for _ in range(300):
+        top.update()
+        if s.winfo_viewable() and s.winfo_width() > 250:
+            break
+        time.sleep(0.01)
+    s.set(140)
+    expect(s.get() == 100 and seen == [100], "a slider's set() keeps to its ends and runs its command")
+    s.set(50)
+    x, y = round(s._x()), s.winfo_height() // 2
+    s.event_generate("<ButtonPress-1>", x=x, y=y)
+    s.event_generate("<B1-Motion>", x=x + 40, y=y)
+    s.event_generate("<ButtonRelease-1>", x=x + 40, y=y)
+    expect(abs(s._x() - x - 40) <= 1 and seen[-1] == s.get(), f"its thumb follows the drag (50 to {s.get():.1f})")
+    was = s.get()
+    s.event_generate("<ButtonPress-1>", x=2, y=y)
+    s.event_generate("<ButtonRelease-1>", x=2, y=y)
+    expect(s.get() == was - 1, "a press on the rail moves it by 1")
+    s.event_generate("<ButtonPress-3>", x=round(s._x(20)), y=y)
+    s.event_generate("<ButtonRelease-3>", x=round(s._x(20)), y=y)
+    expect(abs(s.get() - 20) <= 1, "the right button brings it there")
+    was = s.get()
+    s.event_generate("<<NextChar>>")
+    s.event_generate("<<PrevWord>>")
+    expect(abs(s.get() - was + 9) < 0.01, "the arrows move it by 1, with Ctrl by 10")
+    top.update()
+    expect(not sc.bar.winfo_manager(), "no scrollbar where nothing scrolls")
+    box.configure(height=400)
+    for _ in range(100):
+        top.update()
+        if sc.bar.winfo_ismapped():
+            break
+        time.sleep(0.01)
+    expect(sc.bar.winfo_ismapped() and sc.inner.winfo_width() < sc.canvas.winfo_width(),
+           f"one, {sc.bar.winfo_width()} px wide, where there is something to scroll, beside the content")
+    top.destroy()
+
+
+def boxes(tk, ui, app, r):
+    """Round corners, the field, a removal's row, a variant's tile, and the raccoon while there is no photo."""
+    from PIL import Image
+    kinds = [app.canvas_sel.type(i) for i in app.canvas_sel.find_withtag("msg")]
+    expect(sorted(kinds) == ["image", "text"], f"no photo yet: the raccoon and what is being done ({kinds})")
+    top = tk.Toplevel(r, bg=ui.SIDE)
+    field = ui.HintEntry(top, "in English", app.f_txt, app.k)
+    field.pack(fill="x")
+    row = ui.RemovalRow(top, app, 48, "#1", "queued…")
+    row.pack(fill="x")
+    tiles = [ui.VariantTile(top, app, Image.new("RGB", (60, 60), "#808080"), f"FLUX {i}", i == 1) for i in (1, 2)]
+    for t in tiles:
+        t.pack()
+    top.update()
+    expect(field.winfo_manager() == "pack" and field.get() == "", "a field shows its hint, which is not its text")
+    field.set_text("a wooden bench")
+    field.configure(state="disabled")
+    expect(field.get() == "a wooden bench" and str(field.box.cget("bg")) == ui.BTN_OFF, "one switched off is fainter")
+    field.pack_forget()
+    expect(not field.winfo_manager(), "it goes with its box")
+    row.mark(True)
+    expect(str(row.bar.cget("bg")) == ui.ACCENT and str(row.cget("bg")) == ui.BTN, "the removal shown has the bar")
+    row.event_generate("<Enter>")
+    row.event_generate("<Leave>")
+    row.mark(False)
+    expect(str(row.bar.cget("bg")) == str(row.cget("bg")) == ui.SIDE, "the others have no box")
+    expect([str(t.cget("highlightbackground")) for t in tiles] == [ui.ACCENT, ui.BTN], "the chosen variant is framed")
+    corner = tiles[0].corners.labels[0]
+    expect(corner.winfo_width() == round(4 * app.k) and (corner.winfo_rootx(), corner.winfo_rooty())
+           == (tiles[0].winfo_rootx(), tiles[0].winfo_rooty()), "its corners are round")
     top.destroy()
 
 
@@ -282,6 +365,10 @@ def main(app_dir):
            f"restored, it keeps a size of its own: {r.winfo_width()} px of {sw} ({r.wm_geometry()})")
     begin("the buttons")
     buttons(tk, ui, app, r)
+    begin("the slider and the scrollbar")
+    sliders(tk, ui, r)
+    begin("the boxes")
+    boxes(tk, ui, app, r)
     begin("the symbols")
     symbols(tk, ui, app, r, begin)
 

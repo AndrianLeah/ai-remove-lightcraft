@@ -55,18 +55,18 @@ from pathlib import Path
 from tkinter import messagebox, ttk
 
 import numpy as np
-from PIL import Image, ImageTk
 
 import airemove as A
 import engines
 import generation
 import system
 import ui
+import uiicons
 from progress import JobProgress
 from i18n import N_, _, _n
-from ui import (ACCENT, ACCENT_HI, BG, BTN, BTN_HI, CARD, CARD_HI, DIM, FG, GREEN, GREEN_HI, LINE, MODEL_NAMES, OFF,
-                PROMPT_MODE, SIDE, TABS, WARN, HintEntry, ModelPicker, Stepper, model_infos, model_meta, tab_of,
-                tile_image)
+from ui import (ACCENT, BG, BTN, BTN_HI, CARD, DIM, FG, LINE, MODEL_NAMES, OFF, OK, PROMPT_MODE, SIDE, TABS, WARN,
+                Choice, Elided, FlatButton, HintEntry, IconLabel, ModelPicker, Progress, RemovalRow, Slider, Stepper,
+                Tabs, Tick, VariantTile, lay_tiles, model_infos, model_meta, next_step, tab_of, tile_image, tile_side)
 
 # the text field's label and grey hint for each kind of text (PROMPT_MODE): the window's own texts
 PROMPT_TEXTS = {"fill": (N_("What to put there (optional)"), N_("in English, e.g. dark doorway, old plaster wall")),
@@ -199,7 +199,6 @@ class Panel(JobProgress):
         self.saving = False  # a Save asked for and not finished: closing waits for it
         self.job, self.task = None, ""  # the generation's progress plan (the window's update_progress)
         self.msg = ("", DIM)  # what the status line says once nothing is running
-        self.thumbs, self.row_photos = [], []
         self._shown = None  # which parts of the panel are packed (layout)
         # the chosen variants drawn on the photo in the app, as its Layout Image (a PNG over the photo, fitted to it):
         # what the app's own setting was before (put back when it is taken away), its files
@@ -219,15 +218,17 @@ class Panel(JobProgress):
         ui.real_pixels()  # as the window: pixels as the app's rectangle
         r = self.root = tk.Tk(className="airemove")
         ui.check_fonts(r)  # the symbols in the texts: ui.glyphs()
+        ui.plain_labels(r)
         r.title("AI Remove")
         r.configure(bg=BG)
+        ui.dark_title(r)  # when it has one: not docked
         self.k = k = max(1.0, r.winfo_fpixels("1i") / 96.0)
         self.f_txt = ("Segoe UI", 9) if sys.platform == "win32" else ("Helvetica", 11)
         self.f_bold = (self.f_txt[0], self.f_txt[1], "bold")
         self.f_small = (self.f_txt[0], self.f_txt[1] - 1)
         self.f_head = (self.f_txt[0], self.f_txt[1] - 2, "bold")
         self.width = int(WIDTH * k)
-        self.side_w = self.width + int(30 * k)  # ModelPicker's caveat wraps at side_w - 90 (the window's side panel)
+        self.pick_w = self.width - int(20 * k) - 2  # the model menu's: the body's padding, the border
         self.on_photo = tk.BooleanVar(value=bool(A.setting("panel_on_photo", True)))
         self.show_info = bool(A.setting("model_info", False))  # "What it does", open or not: the window's too
         self.tether = Tether(self.host.programs())
@@ -254,23 +255,22 @@ class Panel(JobProgress):
         return ctypes.windll.user32.GetAncestor(self.root.winfo_id(), 2)  # GA_ROOT
 
     # -------------------------------------------------------------- layout: the design file's order, the window's words
-    def button(self, master, text, cmd, accent=False, small=False, green=False):
-        bg, fg = (ACCENT, "#1b1b1b") if accent else (GREEN, "#ffffff") if green else (BTN, FG)
-        return tk.Button(master, text=ui.glyphs(text), command=cmd, relief="flat", bd=0, cursor="hand2",
-                         font=self.f_bold if accent or green else (self.f_small if small else self.f_txt),
-                         bg=bg, fg=fg, activebackground=ACCENT_HI if accent else GREEN_HI if green else BTN_HI,
-                         activeforeground=fg, disabledforeground=OFF, padx=int(8 * self.k),
-                         pady=int((4 if small else 6) * self.k))
+    def button(self, master, text, cmd, kind="grey", small=False, bold=False, **kw):
+        """The window's button in the panel's sizes. kind: FlatButton.look's; icon, key: its icons."""
+        return FlatButton(master, kind, self.k, text=text, command=cmd,
+                          font=self.f_bold if bold else self.f_small if small else self.f_txt,
+                          **{"height": 28 if small else 38, "padx": 8, **kw})
 
     def head(self, master, text, right=None, command=None):
-        """A part's title, as the window's sections: small capitals; on its right a note or a link."""
-        row = tk.Frame(master, bg=CARD)
-        row.pack(fill="x", pady=(int(9 * self.k), int(3 * self.k)))
-        lbl = tk.Label(row, text=text.upper(), font=self.f_head, fg=DIM, bg=CARD, anchor="w")
+        """A part's title, as the window's sections: small capitals; on its right a note, or a link (command)."""
+        row = tk.Frame(master, bg=SIDE)
+        row.pack(fill="x", pady=(0, int(8 * self.k)))
+        lbl = tk.Label(row, text=text.upper(), font=self.f_head, fg=DIM, bg=SIDE, anchor="w")
         lbl.pack(side="left")
         extra = None
         if right is not None:
-            extra = tk.Label(row, text=right, font=self.f_small, fg=DIM, bg=CARD, cursor="hand2" if command else "")
+            extra = IconLabel(row, "info" if command else None, self.k, text=right, font=self.f_small, fg=DIM, bg=SIDE,
+                              cursor="hand2" if command else "")
             extra.pack(side="right")
             if command:
                 extra.bind("<Button-1>", lambda e: command())
@@ -279,172 +279,148 @@ class Panel(JobProgress):
     def build(self):
         k, r = self.k, self.root
         pad = int(10 * k)
-        st = ttk.Style(r)
-        st.theme_use("clam")
-        st.configure("AI.Horizontal.TProgressbar", troughcolor=BTN, background=ACCENT, bordercolor=CARD,
-                     lightcolor=ACCENT, darkcolor=ACCENT, thickness=max(3, int(4 * k)))
-        st.configure("AI.Horizontal.TScale", troughcolor="#3a3a3a", background=ACCENT, bordercolor=CARD,
-                     lightcolor=ACCENT, darkcolor=ACCENT, gripcount=0)
-        st.configure("AI.Vertical.TScrollbar", troughcolor=CARD, background="#3a3a3a", bordercolor=CARD,
-                     arrowcolor=DIM, lightcolor="#3a3a3a", darkcolor="#3a3a3a", gripcount=0, arrowsize=int(9 * k))
+        ttk.Style(r).theme_use("clam")  # as the window
         outer = tk.Frame(r, bg=LINE)
         outer.pack(fill="both", expand=True)
-        box = self.box = tk.Frame(outer, bg=CARD)
+        box = self.box = tk.Frame(outer, bg=SIDE)
         box.pack(fill="both", expand=True, padx=1, pady=1)
         # the header: the panel moves by it, a double-click docks it again; the photo it works on
-        head = self.header = tk.Frame(box, bg=CARD, cursor="fleur")
-        head.pack(fill="x", padx=pad, pady=(pad, int(6 * k)))
-        title = tk.Label(head, text="AI Remove", font=self.f_bold, fg=ACCENT, bg=CARD, cursor="fleur")
+        head = self.header = tk.Frame(box, bg=SIDE, cursor="fleur")
+        head.pack(fill="x", padx=pad, pady=int(8 * k))
+        title = tk.Label(head, text="AI Remove", font=self.f_bold, fg=FG, bg=SIDE, cursor="fleur")
         title.pack(side="left")
-        self.status_dot = tk.Label(head, text="●", font=self.f_small, fg=DIM, bg=CARD, cursor="fleur")
-        self.status_dot.pack(side="left", padx=(int(5 * k), 0))
-        self.photo_lbl = tk.Label(head, text=_("Waiting for {app}…", app=self.host.name), font=self.f_small, fg=DIM,
-                                  bg=CARD, cursor="fleur")
-        self.photo_lbl.pack(side="left", padx=(int(6 * k), 0))
+        self.status_dot = IconLabel(head, "dot", k, px=8, gap=0, fg=OFF, bg=SIDE, cursor="fleur")
+        self.status_dot.pack(side="left", padx=(int(6 * k), 0))
+        self.photo_lbl = Elided(head, _("Waiting for {app}…", app=self.host.name), sentence=True, font=self.f_small,
+                                fg=DIM, bg=SIDE, cursor="fleur")
         for w in (head, title, self.status_dot, self.photo_lbl):
             w.bind("<ButtonPress-1>", self.drag_start)
             w.bind("<B1-Motion>", self.drag_move)
             w.bind("<ButtonRelease-1>", self.drag_end)
             w.bind("<Double-Button-1>", self.dock)
-        self.button(head, "×", self.close, small=True).pack(side="right")
-        self.fold_btn = self.button(head, "–", self.fold, small=True)
-        self.fold_btn.pack(side="right", padx=(0, int(4 * k)))
+        self.button(head, "", self.close, kind="ghost", small=True, icon="close").pack(side="right")
+        self.fold_btn = self.button(head, "", self.fold, kind="ghost", small=True, icon="minus")
+        self.fold_btn.pack(side="right", padx=int(4 * k))
         # AI Remove's settings (settings.py): the apps' programs and set-up, the models' folders
-        self.button(head, "⚙", self.open_settings, small=True).pack(side="right", padx=(0, int(4 * k)))
+        self.button(head, "", self.open_settings, kind="ghost", small=True, icon="settings").pack(side="right")
+        self.photo_lbl.pack(side="left", fill="x", expand=True, padx=int(6 * k))  # the room the buttons leave
         # the rest scrolls when it is taller than the app's window leaves room for
-        self.scroller = ui.Panel(box, k, CARD)
+        self.scroller = ui.Panel(box, k, SIDE, edge=2)
         self.scroller.pack(fill="both", expand=True)
-        body = self.body = tk.Frame(self.scroller.inner, bg=CARD)
-        body.pack(fill="x", padx=pad, pady=(0, pad))
-        wrap = self.width - 2 * pad - 4
+        body = self.body = tk.Frame(self.scroller.inner, bg=SIDE)
+        body.pack(fill="x", padx=pad, pady=(int(8 * k), int(12 * k)))
+        wrap = self.pick_w
 
         # 1 · the tabs
-        self.tabs = tk.Frame(body, bg=LINE)
-        self.tab_btns = {}
-        for i, (mode, (title_, __)) in enumerate(TABS.items()):
-            b = self.button(self.tabs, _(title_), lambda m=mode: self.set_mode(m))
-            b.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 1, 0))
-            self.tabs.columnconfigure(i, weight=1)
-            self.tab_btns[mode] = b
+        self.tabs = Tabs(body, self, {mode: _(title_) for mode, (title_, __) in TABS.items()}, self.set_mode)
+        self.tab_btns = self.tabs.btns
         # 2 · the selection: one of the photo's masks in the app — or, in Reflections, the whole photo
-        self.sel_box = tk.Frame(body, bg=CARD)
+        self.sel_box = tk.Frame(body, bg=SIDE)
         self.head(self.sel_box, _("Selection"), _("Follows the mask selected in {app}", app=self.host.name))
         self.mask_var = tk.StringVar(value="")
-        self.mask_menu = tk.OptionMenu(self.sel_box, self.mask_var, "")
-        self.style_menu(self.mask_menu)
+        self.mask_menu = Choice(self.sel_box, self.mask_var, self.f_txt, k)
         self.mask_menu.pack(fill="x")
-        self.mask_note = tk.Label(self.sel_box, text="", font=self.f_small, fg=WARN, bg=CARD, anchor="w",
+        self.mask_note = tk.Label(self.sel_box, text="", font=self.f_small, fg=WARN, bg=SIDE, anchor="w",
                                   justify="left", wraplength=wrap)
-        self.whole_box = tk.Frame(body, bg=CARD)
+        self.whole_box = tk.Frame(body, bg=SIDE)
         self.head(self.whole_box, _("Selection"))
         tk.Label(self.whole_box, text=_("Whole photo"), font=self.f_small, fg=FG,
-                 bg=SIDE, anchor="w", padx=int(8 * k), pady=int(5 * k)).pack(fill="x")
+                 bg=SIDE, anchor="w").pack(fill="x")
         # 3 · the model: the window's menu where there is a choice (Remove), else its one model on a line; what it does
-        self.model_box = tk.Frame(body, bg=CARD)
+        self.model_box = tk.Frame(body, bg=SIDE)
         __, self.info_btn = self.head(self.model_box, _("Model"), "", self.toggle_info)
         self.model_var = tk.StringVar(value="")
         self.model_labels = {}
         self.picker = ModelPicker(self.model_box, self, self.model_var)
-        self.model_line = tk.Label(self.model_box, text="", font=self.f_small, fg=FG, bg=SIDE, anchor="w",
-                                   padx=int(8 * k), pady=int(5 * k))
-        self.info_lbl = tk.Label(self.model_box, text="", font=self.f_small, fg=DIM, bg=CARD, anchor="w",
+        self.model_line = tk.Label(self.model_box, text="", font=self.f_small, fg=FG, bg=SIDE, anchor="w")
+        self.info_lbl = tk.Label(self.model_box, text="", font=self.f_small, fg=DIM, bg=SIDE, anchor="w",
                                  justify="left", wraplength=wrap)
         # 4 · the text, only for a model that reads one (PROMPT_MODE); each kind kept apart, as in the window
-        self.prompt_box = tk.Frame(body, bg=CARD)
+        self.prompt_box = tk.Frame(body, bg=SIDE)
         self.prompt_lbl, __ = self.head(self.prompt_box, "")
-        self.prompt = HintEntry(self.prompt_box, "", font=self.f_txt, bg=BTN, fg=FG, insertbackground=FG,
-                                relief="flat", highlightthickness=1, highlightbackground=LINE, highlightcolor=ACCENT)
-        self.prompt.pack(fill="x", ipady=int(4 * k))
+        self.prompt = HintEntry(self.prompt_box, "", self.f_txt, k)
+        self.prompt.pack(fill="x")
         self.prompt_mode, self.prompt_text = None, {}
         # 5 · how many variants (not LaMa, not DAI: one result each), − N +, the window's: one remembered value
-        self.n_box = tk.Frame(body, bg=CARD)
-        row = tk.Frame(self.n_box, bg=CARD)
-        row.pack(fill="x", pady=(int(9 * k), 0))
-        tk.Label(row, text=_("Variants").upper(), font=self.f_head, fg=DIM, bg=CARD).pack(side="left")
+        self.n_box = tk.Frame(body, bg=SIDE)
+        row = tk.Frame(self.n_box, bg=SIDE)
+        row.pack(fill="x")
+        tk.Label(row, text=_("Variants").upper(), font=self.f_head, fg=DIM, bg=SIDE).pack(side="left")
         self.count = Stepper(row, int(A.setting("variants", 2)), 1, 8, self,
                              on_change=lambda: (A.remember("variants", int(self.count.get())), self.update_buttons()))
-        self.count.configure(bg=CARD)
+        self.count.configure(bg=SIDE)
         self.count.pack(side="right")
         # 6 · the action; in Remove, a mask with nothing made of it yet can first be split, in the app, into one mask
         # per part (the window's "Split into parts", for the app's masks): each a selection here, with its own model
-        self.gen_btn = self.button(body, "", self.generate, accent=True)
-        self.split_btn = self.button(body, "✂  " + _("Split into masks in {app}: one per part", app=self.host.name),
-                                     self.split_masks, small=True)
+        self.gen_btn = self.button(body, "", self.generate, bold=True)
+        self.split_btn = self.button(body, _("Split into masks in {app}: one per part", app=self.host.name),
+                                     self.split_masks, small=True, icon="split")
+        self.no_photo = tk.Label(body, bg=SIDE, image=uiicons.raccoon(body, int(150 * k)) or "")
         # 7 · progress: one bar for the whole job, what it does, Stop (Esc)
-        self.prog_box = tk.Frame(body, bg=CARD)
-        self.bar = ttk.Progressbar(self.prog_box, mode="determinate", maximum=1000, value=0,
-                                   style="AI.Horizontal.TProgressbar")
-        srow = tk.Frame(self.prog_box, bg=CARD)
-        srow.pack(fill="x", pady=(int(5 * k), 0), side="bottom")
-        self.stop_btn = self.button(srow, "■  " + _("Stop") + "  (Esc)", self.stop_jobs, small=True)
-        self.status = tk.Label(srow, text="", font=self.f_small, fg=DIM, bg=CARD, anchor="w", justify="left",
+        self.prog_box = tk.Frame(body, bg=SIDE)
+        self.bar = Progress(self.prog_box, k, BTN)
+        srow = tk.Frame(self.prog_box, bg=SIDE)
+        srow.pack(fill="x", pady=(int(8 * k), 0), side="bottom")
+        self.stop_btn = self.button(srow, _("Stop") + "  (Esc)", self.stop_jobs, small=True, icon="stop")
+        self.status = tk.Label(srow, text="", font=self.f_small, fg=DIM, bg=SIDE, anchor="w", justify="left",
                                wraplength=wrap - int(80 * k))
         self.status.pack(side="left", fill="x", expand=True)
         # 8 · the variants of the removal shown (the window's tiles), a reflection's strength under them
-        self.var_box = tk.Frame(body, bg=CARD)
+        self.var_box = tk.Frame(body, bg=SIDE)
         self.var_title, __ = self.head(self.var_box, "")
-        self.grid = tk.Frame(self.var_box, bg=CARD)
+        self.grid = tk.Frame(self.var_box, bg=SIDE)
         self.grid.pack(fill="x")
-        self.var_note = tk.Label(self.var_box, text="", font=self.f_small, fg=DIM, bg=CARD, anchor="w",
+        self.var_note = tk.Label(self.var_box, text="", font=self.f_small, fg=DIM, bg=SIDE, anchor="w",
                                  justify="left", wraplength=wrap)
-        self.str_row = tk.Frame(self.var_box, bg=CARD)
-        srow = tk.Frame(self.str_row, bg=CARD)
-        srow.pack(fill="x", pady=(int(8 * k), int(2 * k)))
-        tk.Label(srow, text=_("Strength").upper(), font=self.f_head, fg=DIM, bg=CARD).pack(side="left")
-        self.str_lbl = tk.Label(srow, text="", font=self.f_small, fg=FG, bg=CARD)
+        self.str_row = tk.Frame(self.var_box, bg=SIDE)
+        srow = tk.Frame(self.str_row, bg=SIDE)
+        srow.pack(fill="x", pady=(int(12 * k), int(4 * k)))
+        tk.Label(srow, text=_("Strength").upper(), font=self.f_head, fg=DIM, bg=SIDE).pack(side="left")
+        self.str_lbl = tk.Label(srow, text="", font=self.f_small, fg=FG, bg=SIDE)
         self.str_lbl.pack(side="right")
-        self.str_scale = ttk.Scale(self.str_row, from_=0, to=round(100 * engines.mf.REFLECTION_MAX),
-                                   orient="horizontal", style="AI.Horizontal.TScale", command=self.on_strength)
+        self.str_scale = Slider(self.str_row, k, to=round(100 * engines.mf.REFLECTION_MAX), command=self.on_strength)
         self.str_scale.pack(fill="x")
-        self.str_scale.bind("<ButtonRelease-1>", lambda e: self.strength_done())
+        self.str_scale.bind("<ButtonRelease-1>", lambda e: self.strength_done(), add="+")
         self._str_busy = False
         # 9 · on the photo in the app (its Layout Image), and the original while held
-        self.photo_box = tk.Frame(body, bg=CARD)
-        prow = tk.Frame(self.photo_box, bg=CARD)
-        prow.pack(fill="x", pady=(int(8 * k), 0))
-        self.on_photo_chk = tk.Checkbutton(prow, text=_("On the photo in {app}", app=self.host.name),
-                                           variable=self.on_photo, command=self.on_photo_toggled, font=self.f_small,
-                                           bg=CARD, fg=FG, activebackground=CARD, activeforeground=FG,
-                                           selectcolor=BTN, highlightthickness=0, bd=0, anchor="w", cursor="hand2",
-                                           wraplength=wrap - int(90 * k), justify="left")
+        self.photo_box = tk.Frame(body, bg=SIDE)
+        prow = tk.Frame(self.photo_box, bg=SIDE)
+        prow.pack(fill="x")
+        self.on_photo_chk = Tick(prow, self.on_photo, self.on_photo_toggled, k,
+                                 text=_("On the photo in {app}", app=self.host.name), font=self.f_small, bg=SIDE,
+                                 fg=FG, anchor="w", wraplength=wrap - int(120 * k), justify="left")
         self.on_photo_chk.pack(side="left", fill="x", expand=True)
-        self.orig_btn = self.button(prow, "◐  " + _("Original"), None, small=True)
+        self.orig_btn = self.button(prow, _("Original"), None, small=True, icon="original")
         self.orig_btn.pack(side="right")
-        self.orig_btn.bind("<ButtonPress-1>", lambda e: self.hold_original(True))
-        self.orig_btn.bind("<ButtonRelease-1>", lambda e: self.hold_original(False))
+        self.orig_btn.bind("<ButtonPress-1>", lambda e: self.hold_original(True), add="+")
+        self.orig_btn.bind("<ButtonRelease-1>", lambda e: self.hold_original(False), add="+")
         # why it is not drawn there now: the app's view (update_buttons), or the photo itself (overlay_png)
-        self.on_photo_note = tk.Label(self.photo_box, text="", font=self.f_small, fg=WARN, bg=CARD, anchor="w",
+        self.on_photo_note = tk.Label(self.photo_box, text="", font=self.f_small, fg=WARN, bg=SIDE, anchor="w",
                                       justify="left", wraplength=wrap)
         # 10 · the photo's removals: what Save writes, the window's list
-        self.list_box = tk.Frame(body, bg=CARD)
+        self.list_box = tk.Frame(body, bg=SIDE)
         self.head(self.list_box, _("On this photo"))
-        self.list_rows = tk.Frame(self.list_box, bg=CARD)
+        self.list_rows = tk.Frame(self.list_box, bg=SIDE)
         self.list_rows.pack(fill="x")
         # 11 · save, delete the removal shown, the full window
-        self.bottom = tk.Frame(body, bg=CARD)
-        self.save_btn = self.button(self.bottom, _("Save to {app}", app=self.host.name), self.save, green=True)
+        self.bottom = tk.Frame(body, bg=SIDE)
+        self.save_btn = self.button(self.bottom, _("Save to {app}", app=self.host.name), self.save, bold=True,
+                                    padx=5)
         self.save_btn.pack(side="left", fill="x", expand=True)
-        self.del_btn = self.button(self.bottom, _("Delete removal"), self.discard, small=True)
+        self.del_btn = self.button(self.bottom, _("Delete removal"), self.discard, small=True, height=38, padx=5)
         self.del_btn.pack(side="left", padx=(int(4 * k), 0))
-        self.full_btn = self.button(self.bottom, _("Full window"), self.full_window, small=True)
+        self.full_btn = self.button(self.bottom, _("Full window"), self.full_window, small=True, height=38, padx=5)
         self.full_btn.pack(side="left", padx=(int(4 * k), 0))
-        self.parts = [(self.tabs, {}), (self.sel_box, {}), (self.whole_box, {}), (self.model_box, {}),
-                      (self.prompt_box, {}), (self.n_box, {}), (self.gen_btn, {"pady": (int(12 * k), 0)}),
-                      (self.split_btn, {"pady": (int(5 * k), 0)}),
-                      (self.prog_box, {"pady": (int(6 * k), 0)}), (self.var_box, {}), (self.photo_box, {}),
-                      (self.list_box, {}), (self.bottom, {"pady": (int(12 * k), 0)})]
+        self.parts = (self.tabs, self.sel_box, self.whole_box, self.model_box, self.prompt_box, self.n_box,
+                      self.gen_btn, self.split_btn, self.prog_box, self.no_photo, self.var_box, self.photo_box,
+                      self.list_box, self.bottom)
         self.model_var.trace_add("write", lambda *a: self.on_model_change())  # also when set by code
         self.mask_var.trace_add("write", lambda *a: self.selection_changed())  # another selection: its own variants
         self.set_mode("remove")
 
-    def style_menu(self, m):
-        m.configure(bg=BTN, fg=FG, activebackground=BTN_HI, activeforeground=FG, relief="flat", bd=0,
-                    highlightthickness=0, font=self.f_txt, anchor="w")
-        m["menu"].configure(bg=CARD_HI, fg=FG, activebackground=ACCENT, activeforeground="#1b1b1b", font=self.f_txt)
-
     @staticmethod
     def set_options(menu, var, options, keep=True):
-        """An OptionMenu's entries: options is [(label, value)]; var holds the label."""
+        """A menu's (uiwidgets.Choice) entries: options is [(label, value)]; var holds the label."""
         m = menu["menu"]
         m.delete(0, "end")
         for label, __ in options:
@@ -460,16 +436,16 @@ class Panel(JobProgress):
         working = self.job is not None or bool(self.status.cget("text"))  # the bar, or something to say
         splits = self.mode == "remove" and self.chosen_mask() is not None and r is None
         shown = (True, self.mode != "reflect", self.mode == "reflect", True, self.prompt_mode is not None,
-                 self.model_key() not in ("lama", "dai"), True, splits, working, r is not None,
+                 self.model_key() not in ("lama", "dai"), True, splits, working, self.photo is None, r is not None,
                  bool(s and s.can_save()), bool(s and any(not x.deleted for x in s.removals)), True)
         if shown == self._shown:
             return
         self._shown = shown
-        for w, __ in self.parts:
+        for w in self.parts:
             w.pack_forget()
-        for (w, kw), on in zip(self.parts, shown):
+        for w, on in zip(self.parts, shown):
             if on:
-                w.pack(fill="x", **kw)
+                w.pack(fill="x", pady=(0 if w is self.tabs else int(16 * self.k), 0))
 
     def bind_keys(self):
         """The window's keys: Enter the action, Esc Stop, ← → the variants, \\ held the original."""
@@ -506,9 +482,7 @@ class Panel(JobProgress):
 
     def set_mode(self, mode):
         self.mode, self.list_pick = mode, None
-        for m, b in self.tab_btns.items():
-            b.configure(bg=ACCENT if m == mode else BTN, fg="#1b1b1b" if m == mode else FG,
-                        activebackground=ACCENT if m == mode else BTN_HI)
+        self.tabs.show(mode)
         models = self.models_for(mode)
         meta = model_meta()  # its times from this PC's last runs: read again at each change of tab
         self.model_labels = {m: f"{n} · {u} · {t}" for m, (n, u, t) in meta.items()}
@@ -552,7 +526,7 @@ class Panel(JobProgress):
     def show_model_info(self):
         """"What it does": the window's description of the model, under it, open or closed as in the window."""
         m = self.model_key()
-        self.info_btn.configure(text=ui.glyphs("ⓘ  " + (_("Hide") if self.show_info else _("What it does"))))
+        self.info_btn.configure(text=_("Hide") if self.show_info else _("What it does"))
         if self.show_info and m:
             self.info_lbl.configure(text=model_infos()[m])
             self.info_lbl.pack(fill="x", pady=(int(5 * self.k), 0))
@@ -611,37 +585,44 @@ class Panel(JobProgress):
         self.sync_cur()
 
     def action(self):
-        """The action's words and whether it can run: the tab's ("Remove selection"…), or, for a selection that has
-        variants, more of them — the window's "＋ N more for #id with <model>"."""
+        """The action's words, its icons and whether it can run: the tab's ("Remove selection"…), or, for a selection
+        that has variants, more of them — the window's "＋ N more for #id with <model>"."""
         r, m = (self.cur[2] if self.cur else None), self.model_key()
+        enter = {"icon": None, "key": "return"}
         if r is not None and r.candidates and m:
             if self.mode == "reflect":  # one result per photo: its strength is what changes
-                return _("Remove reflections") + "  ⏎", False
+                return _("Remove reflections"), enter, False
             if m == "lama" and any(c[0] == "LaMa" for c in r.candidates):
-                return _("#{id} has LaMa's result already: choose another model", id=r.id), False
+                return _("#{id} has LaMa's result already: choose another model", id=r.id), {
+                    "icon": None, "key": None}, False
             n = 1 if m == "lama" else self.n_variants()
-            return "＋  " + _n("{n} more for #{id} with {model}", "{n} more for #{id} with {model}", n, id=r.id,
-                               model=_(MODEL_NAMES[m])) + "  ⏎", True
+            return _n("{n} more for #{id} with {model}", "{n} more for #{id} with {model}", n, id=r.id,
+                      model=_(MODEL_NAMES[m])), {**enter, "icon": "plus"}, True
         return {"remove": _("Remove selection"), "fill": _("Draw in the selection"),
-                "reflect": _("Remove reflections")}[self.mode] + "  ⏎", True
+                "reflect": _("Remove reflections")}[self.mode], enter, True
 
     def update_buttons(self):
         ready = self.photo is not None and not self.busy
-        text, can = self.action()
+        text, icons, can = self.action()
         listed = self.cur is not None and self.cur[0] is None  # chosen in the list: more for it, no mask needed
         has_sel = bool(self.mask_options()) or self.mode == "reflect" or listed
         on = bool(ready and has_sel and self.model_key() and can)
-        # off, the accent and green buttons are grey, as the window's (FlatButton): never dimmed text on a colour
-        self.gen_btn.configure(text=ui.glyphs(text), state="normal" if on else "disabled", bg=ACCENT if on else BTN)
+        self.gen_btn.configure(text=text, state="normal" if on else "disabled", **icons)
         s = self.session_for(self.photo[0])[1] if self.photo else None
-        on = bool(ready and s is not None and s.can_save())
-        self.save_btn.configure(state="normal" if on else "disabled", bg=GREEN if on else BTN,
+        save = bool(ready and s is not None and s.can_save())
+        self.save_btn.configure(state="normal" if save else "disabled",
                                 text=_("Update in {app}", app=self.host.name) if s and s.dng_path else
                                 _("Save to {app}", app=self.host.name))
+        # the next step in yellow, as in the window: a selection's first variants, then the save (more variants: grey)
+        step = next_step(on and not (self.cur is not None and self.cur[2].candidates), False, save and s.unsaved(),
+                         self.busy)
+        self.gen_btn.look("accent" if step == "act" else "grey")
+        self.gen_btn.configure(font=self.f_txt if self.cur is not None and self.cur[2].candidates else self.f_bold)
+        self.save_btn.look("accent" if step == "save" else "grey")
         self.del_btn.configure(state="normal" if self.cur is not None and ready else "disabled")
         self.split_btn.configure(state="normal" if ready else "disabled")
         self.full_btn.configure(state="normal" if ready else "disabled")
-        self.status_dot.configure(fg=ACCENT if self.busy else ("#4a9c63" if self.photo else DIM))
+        self.status_dot.configure(fg=ACCENT if self.busy else (OK if self.photo else OFF))
         if self.busy and not self.stop_btn.winfo_manager():
             self.stop_btn.pack(side="right")
         elif not self.busy:
@@ -682,6 +663,12 @@ class Panel(JobProgress):
                 A.log("panel follow:", traceback.format_exc())
         self.root.after(250, self.follow)
 
+    def tall(self):
+        """As tall as its content: the header and, unfolded, the rest, their margins, the border."""
+        k = self.k
+        return (self.header.winfo_reqheight() + 2 * int(8 * k) + 2
+                + (self.body.winfo_reqheight() + int(8 * k) + int(12 * k) if self.scroller.winfo_manager() else 0))
+
     def _follow(self):
         """With the app's window: where it was dragged to (self.offset, from the window's top-left), else docked at its
         right edge under its title bar; as tall as its content, up to the room the app's window leaves (then it
@@ -704,8 +691,7 @@ class Panel(JobProgress):
                 self.root.withdraw()
             else:
                 left, top, right, bottom = t.rect()
-                want = (self.header.winfo_reqheight() + int(16 * self.k)
-                        + (self.body.winfo_reqheight() + int(12 * self.k) if self.scroller.winfo_manager() else 0))
+                want = self.tall()
                 if self.offset:
                     # never lost: at least its header stays over the app's window
                     x = min(max(left + self.offset[0], left - self.width + int(80 * self.k)), right - int(80 * self.k))
@@ -814,7 +800,7 @@ class Panel(JobProgress):
                     self.list_pick = None  # another photo: its own removals
                 self.photo = data
                 name = data[1] if data else _("No active photo in {app}", app=self.host.name)
-                self.photo_lbl.configure(text=name if len(name) <= 30 else name[:13] + "…" + name[-14:])
+                self.photo_lbl.configure(text=name, sentence=not data)
                 self.refresh_masks()
                 if data and data[3] is not None:  # the mask selected in the app becomes the selection here
                     label = next((lb for lb, mid in self.mask_options() if mid == data[3]), None)
@@ -823,7 +809,7 @@ class Panel(JobProgress):
                 self.sync_cur()  # another photo or mask: its own variants, on the photo too
             elif kind == "down":
                 self.photo, self.down = None, data
-                self.photo_lbl.configure(text=data[:40])
+                self.photo_lbl.configure(text=data, sentence=True)
                 self.status.configure(text=data, fg=WARN)
             elif kind in ("progress", "error"):
                 self.msg = (data, WARN if kind == "error" else DIM)
@@ -835,6 +821,7 @@ class Panel(JobProgress):
                 self.job = {"label": label, "total": total, "t0": now, "mode": "timed", "base": 0.0, "secs": 1.0,
                             "t_part": now, "exact": 0.0}
                 self.bar.pack(fill="x", side="top")
+                self.status.configure(fg=FG)  # what it is doing, until "done"
             elif kind == "job_total":
                 self.on_job_total(data)
             elif kind == "job_part":
@@ -1143,35 +1130,24 @@ class Panel(JobProgress):
         for w in self.grid.winfo_children():
             w.destroy()
         self.grid.configure(height=1)  # emptied, a frame keeps its size: the tiles' room goes too
-        self.thumbs = []
         self.var_note.pack_forget()
         self.str_row.pack_forget()
         if self.cur is None:
             return
         __, s, r = self.cur
         self.var_title.configure(text=_("Variants of #{id}", id=r.id).upper())
-        side = (self.width - int(20 * self.k) - 4 - 2 * 10) // 2  # the body's padding, the border, two cells' frames
-        for c in range(2):
-            self.grid.columnconfigure(c, weight=1)
+        side, tiles = tile_side(self.pick_w, self.k), []
         for i, (label, __) in enumerate(r.candidates):
             try:
-                ph = ImageTk.PhotoImage(tile_image(s, r, i, side))
+                im = tile_image(s, r, i, side)
             except Exception as e:
                 A.log("panel tile:", repr(e))
                 continue
-            self.thumbs.append(ph)
-            on = r.chosen == i
-            cell = tk.Frame(self.grid, bg=CARD_HI, highlightthickness=2, highlightbackground=ACCENT if on else CARD_HI,
-                            cursor="hand2")
-            cell.grid(row=i // 2, column=i % 2, padx=2, pady=2, sticky="n")
-            img = tk.Label(cell, image=ph, bg=CARD_HI, bd=0)
-            img.pack(padx=2, pady=(2, 0))
-            cap = tk.Label(cell, text=(ui.glyphs("✓  ") if on else "") + A.variant_text(r, label), font=self.f_small,
-                           fg=ACCENT if on else FG, bg=CARD_HI)
-            cap.pack(pady=(1, 2))
-            for w in (cell, img, cap):
+            tiles.append(VariantTile(self.grid, self, im, A.variant_text(r, label), r.chosen == i))
+            for w in tiles[-1].parts:
                 w.bind("<Button-1>", lambda e, i=i: self.pick(i))
                 w.bind("<Button-3>", lambda e, i=i: self.variant_menu(e, i))
+        lay_tiles(tiles, self.k)
         if not r.candidates:
             self.var_note.configure(text=_("Generating the variants…") if self.busy else
                                     ui.glyphs(_("No variants: add some with \"＋ more for #{id}\" under "
@@ -1184,7 +1160,7 @@ class Panel(JobProgress):
                                     if f > A.DRAW_SOFT else
                                     _("Generative fill: drawn near the photo's resolution (Full detail is for long "
                                       "removals)."))
-            self.var_note.pack(fill="x", pady=(int(4 * self.k), 0))
+            self.var_note.pack(fill="x", pady=(int(8 * self.k), 0))
         if r.reflects() and r.candidates:
             self.str_row.pack(fill="x")
 
@@ -1193,35 +1169,22 @@ class Panel(JobProgress):
         for w in self.list_rows.winfo_children():
             w.destroy()
         self.list_rows.configure(height=1)
-        self.row_photos = []
         s = self.session_for(self.photo[0])[1] if self.photo else None
-        k, side = self.k, int(30 * self.k)
+        side = round(48 * self.k)
         for r in [x for x in (s.removals if s else []) if not x.deleted]:
-            on = self.cur is not None and self.cur[2] is r
-            bg = CARD_HI if on else CARD
-            f = tk.Frame(self.list_rows, bg=bg, highlightthickness=1, highlightbackground=ACCENT if on else LINE,
-                         cursor="hand2")
-            f.pack(fill="x", pady=1)
-            try:
-                im = tile_image(s, r, r.chosen, side) if r.chosen is not None else Image.new("RGB", (side, side),
-                                                                                            (44, 44, 44))
-            except Exception:
-                im = Image.new("RGB", (side, side), (44, 44, 44))
-            ph = ImageTk.PhotoImage(im)
-            self.row_photos.append(ph)
-            th = tk.Label(f, image=ph, bg=bg, bd=0)
-            th.pack(side="left", padx=int(3 * k), pady=int(3 * k))
-            txt = tk.Frame(f, bg=bg)
-            txt.pack(side="left", fill="x", expand=True, padx=int(6 * k))
             n = len(r.candidates)
-            t1 = tk.Label(txt, text=f"#{r.id}" + (f"  ·  {A.variant_text(r, r.chosen_label())}" if r.chosen is not None
-                                                 else ""), font=self.f_bold, fg=FG, bg=bg, anchor="w")
-            t1.pack(anchor="w")
             named = r.mask_name + "  ·  " if r.mask_name else ""
-            t2 = tk.Label(txt, text=named + (_n("{n} variant", "{n} variants", n) if n else _("no variants")),
-                          font=self.f_small, fg=DIM, bg=bg, anchor="w")
-            t2.pack(anchor="w")
-            for w in (f, th, txt, t1, t2):
+            row = RemovalRow(self.list_rows, self, side,
+                             f"#{r.id}" + (f"  ·  {A.variant_text(r, r.chosen_label())}" if r.chosen is not None
+                                           else ""),
+                             named + (_n("{n} variant", "{n} variants", n) if n else _("no variants")))
+            row.pack(fill="x", pady=(0 if len(self.list_rows.winfo_children()) == 1 else int(6 * self.k), 0))
+            try:
+                row.show(tile_image(s, r, r.chosen, side) if r.chosen is not None else None)
+            except Exception as e:  # without its picture
+                A.log("panel row:", repr(e))
+            row.mark(self.cur is not None and self.cur[2] is r)
+            for w in row.parts:
                 w.bind("<Button-1>", lambda e, r=r: self.select_removal(r))
 
     def select_removal(self, r):
@@ -1258,7 +1221,7 @@ class Panel(JobProgress):
 
     def variant_menu(self, e, i):
         """Right-click on a variant: a menu to delete it, as in the window."""
-        m = tk.Menu(self.root, tearoff=0, bg=CARD, fg=FG, activebackground=ACCENT, activeforeground="#1b1b1b", bd=0,
+        m = tk.Menu(self.root, tearoff=0, bg=CARD, fg=FG, activebackground=BTN_HI, activeforeground=FG, bd=0,
                     relief="flat", font=self.f_small)
         m.add_command(label=_("Delete variant"), command=lambda: self.delete_variant(i))
         m.tk_popup(e.x_root, e.y_root)
@@ -1552,10 +1515,10 @@ class Panel(JobProgress):
     def fold(self):
         if self.scroller.winfo_manager():
             self.scroller.pack_forget()
-            self.fold_btn.configure(text="+")
+            self.fold_btn.configure(icon="plus")
         else:
             self.scroller.pack(fill="both", expand=True)
-            self.fold_btn.configure(text="–")
+            self.fold_btn.configure(icon="minus")
 
     def come_forward(self):
         """Ctrl+Shift+X in the app while this panel is open (listen): the full window if it is open, else the panel,

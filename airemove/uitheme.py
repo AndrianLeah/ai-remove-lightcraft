@@ -24,16 +24,15 @@ ALT = "Option" if MAC else "Alt"
 ICON = system.ROOT / "assets" / "icon" / "airemove-256.png"
 # px (times the screen's scale) more than one row needs, for the top bar to go back to one row from two (fit_header)
 HEAD_HYSTERESIS = 24
-# The symbols in the texts where Tk draws with the X server's own fonts: Tk on X11 without Xft, as uv's Python has it on
-# Linux (its Tk's build says "no-xft"). The X server's fonts are bitmaps, misc-fixed on a stock Ubuntu (xfonts-base),
-# and a character outside Latin-1 shows only if the misc-fixed font Tk takes for that size has it: for one it lacks
-# the server answers with its default glyph, a dotted box, and Tk looks no further (#69: the Brush's ✎, the gear).
-# Which font of a size Tk takes depends on the order the server lists them in (7x13 or 12x13ja at 13 px). So there each
-# of these is drawn as a symbol that every misc-fixed font from 5x8 to 10x20 has (the bold ones too, for the ones a
-# bold text has: › »), or left out ("") where none of those says the same. Elsewhere (Windows, macOS, Tk with Xft:
-# fontconfig finds a font for each character) they stay as they are.
-CORE_GLYPHS = {"▶▶": "»", "▶": "›", "＋": "+", "↶": "←", "☀": "☼", "✦": "◆", "▾": "▼", "⚙": "≡", "⚠": "!",
-               "✓": "√", "ⓘ": "(i)", "◎": "", "✎": "", "⌫": "", "◐": "", "✂": "", "⏎": "", "⟳": ""}
+# The symbols in the sentences (a button's or a label's own is a drawn icon: uiicons.py) where Tk draws with the X
+# server's own fonts: Tk on X11 without Xft, as uv's Python has it on Linux (its Tk's build says "no-xft"). The X
+# server's fonts are bitmaps, misc-fixed on a stock Ubuntu (xfonts-base), and a character outside Latin-1 shows only if
+# the misc-fixed font Tk takes for that size has it: for one it lacks the server answers with its default glyph, a
+# dotted box, and Tk looks no further (#69). Which font of a size Tk takes depends on the order the server lists them
+# in (7x13 or 12x13ja at 13 px). So there each of these is drawn as a symbol that every misc-fixed font from 5x8 to
+# 10x20 has, or left out ("") where none of those says the same. Elsewhere (Windows, macOS, Tk with Xft: fontconfig
+# finds a font for each character) they stay as they are.
+CORE_GLYPHS = {"＋": "+", "✓": "√"}
 CORE_GLYPHS_RE = re.compile("|".join(re.escape(s) for s in sorted(CORE_GLYPHS, key=len, reverse=True)))
 CORE_FONTS = False  # whether Tk draws with the X server's fonts: check_fonts()
 
@@ -48,6 +47,13 @@ def check_fonts(w):
         fs = ""
     CORE_FONTS = X11 and fs != "xft"
     return CORE_FONTS
+
+
+def plain_labels(w):
+    """Labels without the border and the padding Tk gives them, from now on in w's Tk: a text starts where the box above
+    it does."""
+    for option in ("borderWidth", "padX", "padY"):
+        w.option_add("*Label." + option, 0)
 
 
 def glyphs(text):
@@ -95,25 +101,68 @@ def bring_to_front(root):
         except Exception:
             pass
 
-BG, SIDE, CARD, CARD_HI, LINE, CANVAS = "#141414", "#1b1b1b", "#232323", "#2c2c2c", "#303030", "#0e0e0e"
-BTN, BTN_HI, FG, DIM = "#2f2f2f", "#3c3c3c", "#ececec", "#8e8e8e"
-ACCENT, ACCENT_HI, GREEN, GREEN_HI = "#e8c35a", "#f2d27a", "#3d8a55", "#4a9c63"
+def dark_title(top):
+    """Windows 10 and 11: top's title bar dark as the window (a white one is the brightest thing over the photo); on
+    Windows 11 in the window's own colour. The Mac's and Linux's stay the system's. Again at each <Map>: Tk makes the
+    window anew when it gets or loses its frame (overrideredirect), and the new one is white."""
+    if not WIN:
+        return
+
+    def paint(e=None):
+        if e is not None and e.widget is not top:  # a widget inside it
+            return
+        try:
+            hwnd = ctypes.c_void_p(ctypes.windll.user32.GetAncestor(ctypes.c_void_p(top.winfo_id()), 2))  # GA_ROOT
+
+            def tell(attribute, value):
+                return ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attribute, ctypes.byref(ctypes.c_int(value)), 4)
+            if tell(20, 1):  # DWMWA_USE_IMMERSIVE_DARK_MODE; refused: its number on Windows 10 before 20H1
+                tell(19, 1)
+            r, g, b = (int(BG[i:i + 2], 16) for i in (1, 3, 5))
+            tell(35, r | g << 8 | b << 16)  # DWMWA_CAPTION_COLOR (Windows 11; refused before it)
+            # Windows 10 draws the bar again only when told: no move, no size, no order, not active, frame changed
+            ctypes.windll.user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x1 | 0x2 | 0x4 | 0x10 | 0x20)
+        except (AttributeError, OSError, tk.TclError):  # without it the bar stays white, nothing else
+            pass
+    top.bind("<Map>", paint, add="+")
+
+
+# The look, "Clean darkroom": neutral greys around the photo, the brand's yellow (the icon's) for two things only, what
+# is active (the open tab, the tool, the chosen variant) and the next step (next_step). One level of boxes: the controls
+# lie on their panel, in groups set apart by room and a title; Settings has a card for each app.
+BG, SIDE, CARD, LINE, CANVAS = "#141414", "#1b1b1b", "#242424", "#303030", "#0e0e0e"
+BTN, BTN_HI, BTN_OFF = "#2c2c2c", "#383838", "#202020"  # a control; under the pointer; one that can't be used now
+FG, DIM = "#ececec", "#a3a3a3"
+ACCENT, ACCENT_HI, ON_ACCENT = "#f5c518", "#ffd84a", "#141414"  # ON_ACCENT: the text on it
+ACCENT_SOFT = "#38311a"  # behind the active tool, whose text is ACCENT
+RAIL = "#505050"  # a slider's track, a scrollbar's thumb
+OK = "#74c08a"  # an app that answers, what went well
 WARN = "#e8955a"  # what a model is not for (model_caveat)
-OFF = "#8a8a8a"  # a disabled button's or field's text: dimmer than FG, still readable on BTN (3.8:1)
+OFF = "#8a8a8a"  # a disabled button's or field's text: dimmer than FG, still readable on BTN_OFF (4.7:1)
 WAITING_RGB = (235, 120, 90)  # the outline of a part still waiting for its model ("Split selection")
 PANEL = CARD
 RED = (235, 64, 52)
 SHADOW_RGB = (56, 198, 244)  # the selection's shadow part ("Include the shadow")
 WHITE = (240, 240, 240)
 
-def elide(text, font, width):
-    """text shortened in the middle with "…" to fit `width` pixels in `font` (a file name keeps its extension);
-    "" when not even a few letters fit."""
+def next_step(act, waiting, unsaved, busy):
+    """Which button is yellow, one at most: what the user would press now. "act" (the main action has something to work
+    on), else "part" (a part waits for its first variants), else "save" (something chosen is not saved yet; not while
+    variants are being made), else None."""
+    return "act" if act else "part" if waiting else "save" if unsaved and not busy else None
+
+
+def elide(text, font, width, end=False):
+    """text shortened in the middle with "…" to fit `width` pixels in `font` (a file name keeps its extension), or at
+    its end (a sentence); "" when not even a few letters fit."""
     if font.measure(text) <= width:
         return text
-    lo, hi = 0, len(text)  # how many characters are kept, half from each end
+
+    def cut(n):  # with n characters kept: half from each end, or all from the beginning
+        after = 0 if end else n // 2
+        return text[:n - after].rstrip() + "…" + text[len(text) - after:]
+    lo, hi = 0, len(text)
     while lo < hi:
         n = (lo + hi + 1) // 2
-        cut = text[:(n + 1) // 2] + "…" + text[len(text) - n // 2:]
-        lo, hi = (n, hi) if font.measure(cut) <= width else (lo, n - 1)
-    return "" if lo < 4 else text[:(lo + 1) // 2] + "…" + text[len(text) - lo // 2:]
+        lo, hi = (n, hi) if font.measure(cut(n)) <= width else (lo, n - 1)
+    return "" if lo < 4 else cut(lo)
