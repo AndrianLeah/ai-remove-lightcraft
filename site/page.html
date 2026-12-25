@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="{{lang}}" class="no-js{{preview}}">
+<html lang="{{lang}}" class="no-js">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{t:title}}</title>
 <meta name="description" content="{{t:description}}">
 <meta name="theme-color" content="#f5c518">
-{{robots}}
+{{address}}
 <link rel="icon" href="{{img:icon.png}}">
 <link rel="stylesheet" href="{{css}}">
 <script>document.documentElement.classList.replace("no-js", "js")</script>
@@ -112,15 +112,16 @@
   <div class="wrap">
     <div class="title">
       <h2 id="photos-title">{{t:take_title}}</h2>
-      <p class="lead">{{t:take_lead}}</p>
+      <p class="lead">{{t:take_lead}} <span class="switch-hint"><span class="mouse">{{t:take_mouse}}</span><span class="touch">{{t:take_touch}}</span></span></p>
     </div>
     <div class="photos">
-      <figure class="photo-queue" data-stand-in="queue"><div class="moulding"><img src="{{img:queue-800}}" srcset="{{srcset:queue}}" sizes="(min-width:1440px) 704px, (min-width:1080px) 50vw, calc(100vw - 72px)" width="1200" height="800" loading="lazy" alt="{{t:alt_queue}}"><span class="stand-in">{{t:stand_in}}</span></div><figcaption class="tag">{{t:photo_queue}}</figcaption></figure>
-      <figure class="photo-head" data-stand-in="head"><div class="moulding"><img src="{{img:head-800}}" srcset="{{srcset:head}}" sizes="(min-width:1440px) 645px, (min-width:1080px) 46vw, calc(100vw - 72px)" width="1200" height="800" loading="lazy" alt="{{t:alt_head}}"><span class="stand-in">{{t:stand_in}}</span></div><figcaption class="tag">{{t:photo_head}}</figcaption></figure>
-      <figure class="photo-rope" data-stand-in="rope"><div class="moulding"><img src="{{img:rope-800}}" srcset="{{srcset:rope}}" sizes="(min-width:1440px) 405px, (min-width:1080px) 29vw, calc(100vw - 72px)" width="1200" height="800" loading="lazy" alt="{{t:alt_rope}}"><span class="stand-in">{{t:stand_in}}</span></div><figcaption class="tag">{{t:photo_rope}}</figcaption></figure>
-      <figure class="photo-cables" data-stand-in="cables"><div class="moulding"><img src="{{img:cables-800}}" srcset="{{srcset:cables}}" sizes="(min-width:1440px) 440px, (min-width:1080px) 31vw, calc(100vw - 72px)" width="1200" height="736" loading="lazy" alt="{{t:alt_cables}}"><span class="stand-in">{{t:stand_in}}</span></div><figcaption class="tag">{{t:photo_cables}}</figcaption></figure>
-      <figure class="photo-cars" data-stand-in="cars"><div class="moulding"><img src="{{img:cars-800}}" srcset="{{srcset:cars}}" sizes="(min-width:1440px) 375px, (min-width:1080px) 27vw, calc(100vw - 72px)" width="800" height="593" loading="lazy" alt="{{t:alt_cars}}"><span class="stand-in">{{t:stand_in}}</span></div><figcaption class="tag">{{t:photo_cars}}</figcaption></figure>
+      <figure class="photo-queue"><div class="moulding"><img data-before="{{img:queue-before-800}}" data-before-set="{{srcset:queue-before}}" src="{{img:queue-800}}" srcset="{{srcset:queue}}" sizes="(min-width:1440px) 704px, (min-width:1080px) 50vw, calc(100vw - 72px)" width="1200" height="800" loading="lazy" alt="{{t:alt_queue}}"></div><figcaption class="tag">{{t:photo_queue}}</figcaption></figure>
+      <figure class="photo-head"><div class="moulding"><img data-before="{{img:head-before-800}}" data-before-set="{{srcset:head-before}}" src="{{img:head-800}}" srcset="{{srcset:head}}" sizes="(min-width:1440px) 645px, (min-width:1080px) 46vw, calc(100vw - 72px)" width="1200" height="800" loading="lazy" alt="{{t:alt_head}}"></div><figcaption class="tag">{{t:photo_head}}</figcaption></figure>
+      <figure class="photo-rope"><div class="moulding"><img data-before="{{img:rope-before-800}}" data-before-set="{{srcset:rope-before}}" src="{{img:rope-800}}" srcset="{{srcset:rope}}" sizes="(min-width:1440px) 405px, (min-width:1080px) 29vw, calc(100vw - 72px)" width="1200" height="800" loading="lazy" alt="{{t:alt_rope}}"></div><figcaption class="tag">{{t:photo_rope}}</figcaption></figure>
+      <figure class="photo-square"><div class="moulding"><img data-before="{{img:square-before-800}}" data-before-set="{{srcset:square-before}}" src="{{img:square-800}}" srcset="{{srcset:square}}" sizes="(min-width:1440px) 440px, (min-width:1080px) 31vw, calc(100vw - 72px)" width="1200" height="892" loading="lazy" alt="{{t:alt_square}}"></div><figcaption class="tag">{{t:photo_square}}</figcaption></figure>
+      <figure class="photo-cars"><div class="moulding"><img data-before="{{img:cars-before-800}}" data-before-set="{{srcset:cars-before}}" src="{{img:cars-800}}" srcset="{{srcset:cars}}" sizes="(min-width:1440px) 375px, (min-width:1080px) 27vw, calc(100vw - 72px)" width="800" height="593" loading="lazy" alt="{{t:alt_cars}}"></div><figcaption class="tag">{{t:photo_cars}}</figcaption></figure>
     </div>
+    <template id="switch"><div class="earlier"><img class="sheet-of" alt=""><img class="drags" data-src="{{img:paw}}" alt=""></div><button type="button" aria-pressed="false"><span class="plaque"><span>{{t:photo_before}}</span><span>{{t:photo_after}}</span></span></button></template>
   </div>
 </section>
 
@@ -128,8 +129,9 @@
   {{edge:ivory:23}}
   <div class="wrap columns">
     <div class="night-theatre" aria-hidden="true">
-      <img class="moon" src="{{img:moon}}" width="620" height="360" loading="lazy" alt="">
+      <div class="sky"><img src="{{img:moon}}" width="620" height="360" loading="lazy" alt=""></div>
       <img class="sitting" src="{{img:raccoon}}" width="560" height="562" loading="lazy" alt="">
+      <svg class="sitting lids" viewBox="0 0 1020 1024"><ellipse cx="443" cy="221" rx="22" ry="19"/><ellipse cx="582" cy="221" rx="22" ry="19"/><path d="M421 217q22 20 44 0M560 217q22 20 44 0"/></svg>
     </div>
     <div class="facts">
       <h2 id="home-title">{{t:home_title_a}}<br>{{t:home_title_b}}</h2>

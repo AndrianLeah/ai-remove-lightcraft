@@ -1,15 +1,21 @@
 """Build AI Remove's web page (site/) into dist/site/: English in index.html, Italian in it/index.html.
 
-  python tools/build_site.py            a preview: what is still a stand-in carries a visible label, robots stay out
+  python tools/build_site.py            a preview, which search engines stay out of
   python tools/build_site.py --serve    the same, then served on http://localhost:8765 (rebuilt at every start)
-  python tools/build_site.py --publish  the page to put online; refuses while a stand-in is left
+  python tools/build_site.py --publish  the page to put online
 
 site/page.html is the page, site/texts/<language>.json its words, site/art/shapes.json where each drawn layer of the
 opening goes (written by site/art/draw.py). Files go out with a piece of their content's hash in the name, so browsers
-can keep them forever, and every address is relative: the page works in any folder. Any Python 3.8+, nothing to install.
+can keep them forever, and every address is relative: the page works in any folder. Only what search engines and shared
+links read (the published page's canonical and og: tags) has the whole address, ADDRESS below. Any Python 3.8+, nothing
+to install.
 
-A picture with "Taken" still to be made carries data-stand-in in page.html. To replace it, save the photo as WebP in the
-same widths over site/img/<name>-480, -800, -1200.webp (without its EXIF data), then take data-stand-in away.
+The page is online from the branch gh-pages, which holds what --publish builds and nothing else (GitHub Pages, "Deploy
+from a branch"): it changes only when a new build is pushed there.
+
+A picture of the page is WebP in several widths, site/img/<name>-480, -800, -1200.webp, without its EXIF data. A photo
+of "What it likes to take" has the one before the removal too, <name>-before-480… : same crop, same development, same
+widths, number plates painted over.
 """
 import argparse
 import functools
@@ -26,6 +32,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SITE, OUT = ROOT / "site", ROOT / "dist" / "site"
 LANGUAGES = {"en": "", "it": "it/"}  # language -> its folder on the site
+ADDRESS = "https://andrianleah.github.io/ai-remove-lightcraft/"  # where the published page is
+SHARE = ("share-{}.jpg", 1200, 630)  # the picture of a shared link: site/img/share-en.jpg, width, height
 PORT = 8765
 
 PHOTO_H = 1600 / 3  # the opening's units: its photo is 800 wide, 0,0 is the photo's top-left corner
@@ -242,8 +250,17 @@ def srcset(img, name):
 TEXTS = {lang: json.loads((SITE / "texts" / f"{lang}.json").read_text(encoding="utf-8")) for lang in LANGUAGES}
 
 
-def stand_ins(page):
-    return re.findall(r'data-stand-in="([^"]+)"', page)
+def address_tags(lang, assets):
+    """What search engines and shared links read: whole addresses, so only the published page has them."""
+    t, (share, width, height) = TEXTS[lang], SHARE
+    links = [("canonical", None, LANGUAGES[lang])] + [("alternate", n, f) for n, f in LANGUAGES.items()]
+    links.append(("alternate", "x-default", LANGUAGES["en"]))
+    said = {"og:type": "website", "og:locale": {"en": "en_US", "it": "it_IT"}[lang], "og:url": ADDRESS + LANGUAGES[lang],
+            "og:title": t["title"], "og:description": t["description"],
+            "og:image": f"{ADDRESS}assets/{assets.image(share.format(lang))}", "og:image:width": width, "og:image:height": height}
+    out = [f'<link rel="{rel}"' + (f' hreflang="{n}"' if n else "") + f' href="{ADDRESS}{f}">' for rel, n, f in links]
+    out += [f'<meta property="{k}" content="{html.escape(str(v), quote=True)}">' for k, v in said.items()]
+    return "\n".join(out + ['<meta name="twitter:card" content="summary_large_image">'])
 
 
 def render(lang, assets, publish, css, js):
@@ -254,8 +271,7 @@ def render(lang, assets, publish, css, js):
         return f"{up}assets/{assets.image(name)}"
 
     words = {"lang": lang, "up": up, "css": f"{up}assets/{css}", "js": f"{up}assets/{js}",
-             "tiles": f"{up}assets/{assets.folder('wall')}", "preview": "" if publish else " preview",
-             "robots": "" if publish else '<meta name="robots" content="noindex">'}
+             "tiles": f"{up}assets/{assets.folder('wall')}", "address": address_tags(lang, assets) if publish else '<meta name="robots" content="noindex">'}
 
     def fill(m):
         kind, _, rest = m[1].partition(":")
@@ -282,10 +298,7 @@ def render(lang, assets, publish, css, js):
 
 
 def build(out=OUT, publish=False):
-    """The page in every language, in out. Returns {language: what is still a stand-in}."""
-    left = stand_ins((SITE / "page.html").read_text(encoding="utf-8"))
-    if publish and left:
-        raise Stop("build_site: not to be published yet, still stand-ins: " + ", ".join(left))
+    """The page in every language, in out."""
     if out.exists():
         shutil.rmtree(out)
     assets = Assets(out)
@@ -295,19 +308,18 @@ def build(out=OUT, publish=False):
     for lang, folder in LANGUAGES.items():
         (out / folder).mkdir(exist_ok=True)
         (out / folder / "index.html").write_text(render(lang, assets, publish, css, js), encoding="utf-8", newline="\n")
-    return left
+    if publish:
+        (out / ".nojekyll").touch()  # GitHub Pages: the files as they are, no Jekyll
 
 
 def main():
     a = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    a.add_argument("--publish", action="store_true", help="the page to put online; refuses while a stand-in is left")
+    a.add_argument("--publish", action="store_true", help="the page to put online")
     a.add_argument("--serve", action="store_true", help=f"then serve it on http://localhost:{PORT}")
     a = a.parse_args()
-    left = build(publish=a.publish)
+    build(publish=a.publish)
     files = [f for f in OUT.rglob("*") if f.is_file()]
     print(f"{OUT}: {len(files)} files, {sum(f.stat().st_size for f in files) / 1e6:.1f} MB")
-    if left:
-        print("still stand-ins:", ", ".join(left))
     if a.serve:
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(OUT))
         print(f"http://localhost:{PORT}  (Ctrl+C stops it)", flush=True)

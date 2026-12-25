@@ -1,11 +1,12 @@
 """The web page (site/, built by tools/build_site.py): both languages whole, every address there, the models' sizes and
-licences as the app has them, light enough, never published with a stand-in and never in the release packages."""
+licences as the app has them, light enough, a preview told from the published page, and never in the release packages."""
 import html.parser
 import re
 import sys
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 import model_files
 
@@ -50,8 +51,8 @@ class Page(html.parser.HTMLParser):
         out = set()
         for tag, a in self.tags:
             links = [a.get("src")] + ([a.get("href")] if tag == "link" else [])
-            links += [s.split()[0] for s in a.get("srcset", "").split(",") if s.strip()]
-            links += [a.get("data-src")] + re.findall(r"url\(([^)#]+)\)", a.get("style", ""))
+            links += [s.split()[0] for k in ("srcset", "data-before-set") for s in a.get(k, "").split(",") if s.strip()]
+            links += [a.get("data-src"), a.get("data-before")] + re.findall(r"url\(([^)#]+)\)", a.get("style", ""))
             out |= {(self.file.parent / x).resolve() for x in links if x}
         return out
 
@@ -115,6 +116,18 @@ def test_every_picture_has_its_words(page):
     assert all(a["alt"] for a in images if a.get("loading") == "lazy" and a.get("width") == "1200")  # the photos
 
 
+def test_every_photo_has_its_before(page):
+    """A click puts one over the other: the same widths, and the same size to the pixel."""
+    def sizes(files):
+        return [Image.open(page.file.parent / f.split()[0]).size for f in files.split(",")]
+
+    photos = [a for tag, a in page.tags if tag == "img" and "data-before-set" in a]
+    assert len(photos) == 5
+    for a in photos:
+        assert sizes(a["data-before-set"]) == sizes(a["srcset"]), a["alt"]
+        assert a["data-before"] in a["data-before-set"]
+
+
 def test_the_models_are_the_apps(page):
     """Sizes and licences are written twice, here and in airemove/model_files.py: they must not drift apart."""
     for name, models in MODELS.items():
@@ -130,7 +143,8 @@ def test_the_models_are_the_apps(page):
 
 def test_a_visit_is_light(page):
     """On a computer, 1440 wide: the opening under 0.7 MB, the page read to the end with the raccoon's drawings under
-    1.5. That leaves half a megabyte for the glass, whose tiles (some 30 KB each) come as it moves: 2 MB in all."""
+    1.5. That leaves half a megabyte for the glass, whose tiles (some 30 KB each) come as it moves: 2 MB in all. The
+    photos before the removals (data-before) are not in it: they come when somebody is about to click one."""
     def weight(late):
         files = {page.file}
         for tag, a in page.tags:
@@ -147,23 +161,43 @@ def test_a_visit_is_light(page):
     assert weight(late=True) < 1.5e6
 
 
-def test_a_stand_in_is_never_published(tmp_path, page):
-    left = build_site.stand_ins(page.source)
-    assert left == build_site.stand_ins((ROOT / "site" / "page.html").read_text(encoding="utf-8"))
-    assert '<meta name="robots" content="noindex">' in page.source and "preview" in page.source[:200]
-    if left:
-        with pytest.raises(SystemExit, match="stand-ins"):
-            build_site.build(tmp_path / "site", publish=True)
-        assert not (tmp_path / "site").exists()
+@pytest.fixture(scope="module")
+def published(tmp_path_factory):
+    """The page to put online."""
+    out = tmp_path_factory.mktemp("online") / "site"
+    build_site.build(out, publish=True)
+    return out
 
 
-def test_the_published_page_has_no_preview_marks(tmp_path, monkeypatch):
-    """As it will be once the photos are there."""
-    monkeypatch.setattr(build_site, "stand_ins", lambda page: [])
-    build_site.build(tmp_path / "site", publish=True)
+def test_search_engines_read_the_published_page_only(published, page):
+    assert '<meta name="robots" content="noindex">' in page.source
     for folder in build_site.LANGUAGES.values():
-        source = (tmp_path / "site" / folder / "index.html").read_text(encoding="utf-8")
-        assert "noindex" not in source and "preview" not in source[:200]
+        assert "noindex" not in (published / folder / "index.html").read_text(encoding="utf-8")
+    assert (published / ".nojekyll").is_file()  # GitHub Pages serves the files as they are
+
+
+def test_the_published_page_knows_its_address(published):
+    """Its own address, the other language's, and a picture for shared links, all whole; a preview has none of them."""
+    assert re.fullmatch(r"https://[a-z.]+/(?:[a-z-]+/)?", build_site.ADDRESS)
+    address = {lang: build_site.ADDRESS + folder for lang, folder in build_site.LANGUAGES.items()}
+    for lang, folder in build_site.LANGUAGES.items():
+        page = Page(published / folder / "index.html")
+        links = [a for tag, a in page.tags if tag == "link"]
+        assert [a["href"] for a in links if a["rel"] == "canonical"] == [address[lang]]
+        assert {a["hreflang"]: a["href"] for a in links if a["rel"] == "alternate"} == \
+            {**address, "x-default": address["en"]}
+        said = {a["property"]: a["content"] for tag, a in page.tags if tag == "meta" and "property" in a}
+        assert said["og:url"] == address[lang] and said["og:title"] == build_site.TEXTS[lang]["title"]
+        assert "unofficial" in said["og:title"] or "non ufficiale" in said["og:title"]
+        picture = published / said["og:image"].removeprefix(build_site.ADDRESS)
+        with Image.open(picture) as im:
+            assert (im.format, im.size) == ("JPEG", (1200, 630)) and not im.getexif()
+            assert (said["og:image:width"], said["og:image:height"]) == ("1200", "630")
+        assert picture.stat().st_size < 3e5
+
+
+def test_a_preview_has_no_address(page):
+    assert "canonical" not in page.source and "og:" not in page.source and build_site.ADDRESS not in page.source
 
 
 def test_the_page_and_its_design_are_not_in_the_releases():
