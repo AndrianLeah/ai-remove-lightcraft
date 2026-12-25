@@ -51,8 +51,8 @@ class Page(html.parser.HTMLParser):
         out = set()
         for tag, a in self.tags:
             links = [a.get("src")] + ([a.get("href")] if tag == "link" else [])
-            links += [s.split()[0] for s in a.get("srcset", "").split(",") if s.strip()]
-            links += [a.get("data-src")] + re.findall(r"url\(([^)#]+)\)", a.get("style", ""))
+            links += [s.split()[0] for k in ("srcset", "data-before-set") for s in a.get(k, "").split(",") if s.strip()]
+            links += [a.get("data-src"), a.get("data-before")] + re.findall(r"url\(([^)#]+)\)", a.get("style", ""))
             out |= {(self.file.parent / x).resolve() for x in links if x}
         return out
 
@@ -116,6 +116,18 @@ def test_every_picture_has_its_words(page):
     assert all(a["alt"] for a in images if a.get("loading") == "lazy" and a.get("width") == "1200")  # the photos
 
 
+def test_every_photo_has_its_before(page):
+    """A click puts one over the other: the same widths, and the same size to the pixel."""
+    def sizes(files):
+        return [Image.open(page.file.parent / f.split()[0]).size for f in files.split(",")]
+
+    photos = [a for tag, a in page.tags if tag == "img" and "data-before-set" in a]
+    assert len(photos) == 5
+    for a in photos:
+        assert sizes(a["data-before-set"]) == sizes(a["srcset"]), a["alt"]
+        assert a["data-before"] in a["data-before-set"]
+
+
 def test_the_models_are_the_apps(page):
     """Sizes and licences are written twice, here and in airemove/model_files.py: they must not drift apart."""
     for name, models in MODELS.items():
@@ -131,7 +143,8 @@ def test_the_models_are_the_apps(page):
 
 def test_a_visit_is_light(page):
     """On a computer, 1440 wide: the opening under 0.7 MB, the page read to the end with the raccoon's drawings under
-    1.5. That leaves half a megabyte for the glass, whose tiles (some 30 KB each) come as it moves: 2 MB in all."""
+    1.5. That leaves half a megabyte for the glass, whose tiles (some 30 KB each) come as it moves: 2 MB in all. The
+    photos before the removals (data-before) are not in it: they come when somebody is about to click one."""
     def weight(late):
         files = {page.file}
         for tag, a in page.tags:

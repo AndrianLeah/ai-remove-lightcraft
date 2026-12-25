@@ -109,9 +109,15 @@ code { font: 15px/24px var(--code); white-space: nowrap; }
   --jolt: 0;
 }
 .hero::before { /* the sun's rays, from behind the raccoon */
-  content: ""; position: absolute; z-index: -1; width: 5600px; height: 4400px;
-  left: calc(50% + 140 * var(--u) - 2800px); bottom: calc(697 * var(--u) + 88px - 2200px);
-  background: repeating-conic-gradient(from 94.09deg, var(--yellow-deep) 0 7.45deg, var(--yellow) 7.6deg 16.29deg, var(--yellow-deep) 16.3636deg);
+  content: ""; position: absolute; z-index: -1; inset: 0; will-change: transform; /* a layer of its own: only the rays are painted again */
+  --sun: calc(50% + 140 * var(--u)) calc(100% - 697 * var(--u) - 88px);
+  background: repeating-conic-gradient(from var(--turn) at var(--sun), var(--yellow-deep) 0 7.45deg, var(--yellow) 7.6deg 16.29deg, var(--yellow-deep) 16.3636deg);
+}
+@property --turn { syntax: "<angle>"; inherits: true; initial-value: 94.09deg; }
+@keyframes rays { to { --turn: 110.4536deg; } } /* one ray and one gap further: the same picture, so it never jumps */
+@media (prefers-reduced-motion: no-preference) {
+  .hero::before { animation: rays 14s steps(168) infinite; } /* twelve drawings a second, as all the rest */
+  .hero.away::before { animation-play-state: paused; }
 }
 .o { position: absolute; left: calc(120 * var(--u)); top: calc(453 * var(--u)); }
 .p { position: absolute; left: calc(var(--x) * var(--u)); top: calc(var(--y) * var(--u)); width: calc(var(--w) * var(--u)); height: calc(var(--h) * var(--u)); max-width: none; }
@@ -218,20 +224,50 @@ code { font: 15px/24px var(--code); white-space: nowrap; }
 .files .small { color: var(--soft); }
 .window { width: 100%; height: auto; margin-top: 32px; border: 2px solid var(--ink); }
 
+/* ---- things on strings: one drawing holds them all, each is a copy of it cut to its own column ---- */
+.hung {
+  clip-path: inset(0 calc(100% - var(--to)) 0 var(--from)); transform-origin: var(--string) 0;
+  transform: translateY(var(--drop, 0)) rotate(var(--swing, 0deg)) scaleY(var(--stretch, 1));
+}
+
 /* ---- what it likes to take ---- */
-.hangers { position: relative; z-index: 1; height: 230px; margin-top: -24px; overflow: hidden; }
-.hangers img { width: min(342px, 87.7vw); height: auto; margin: -5px auto 0; }
+.hangers { position: relative; z-index: 1; display: grid; align-items: start; justify-content: center; height: 230px; margin-top: -24px; overflow: hidden; }
+.hangers img { grid-area: 1 / 1; width: min(342px, 87.7vw); height: auto; margin: -5px 0 0; }
 #photos > .wrap { padding-top: 32px; }
 .photos { display: grid; gap: 32px; margin-top: 32px; }
 .photos figure { display: grid; gap: 12px; justify-items: start; }
 .photos .moulding { width: 100%; aspect-ratio: 344 / 230; }
+.no-js .switch-hint { display: none; }
+.earlier { /* the photo before the removal, a sheet of paper that the paw drags over the other: --cut is where its edge is */
+  position: absolute; inset: 0; overflow: hidden; visibility: hidden; --cut: -8%;
+  --sheet: polygon(0 0, calc(var(--cut) + 1.4%) 0, calc(var(--cut) + .2%) 9%, calc(var(--cut) + 1.1%) 21%, calc(var(--cut) - .5%) 34%, calc(var(--cut) + .4%) 47%,
+    calc(var(--cut) - .9%) 58%, calc(var(--cut) - .1%) 71%, calc(var(--cut) - 1.3%) 83%, calc(var(--cut) - .6%) 92%, calc(var(--cut) - 1.6%) 100%, 0 100%);
+}
+.earlier.out { visibility: visible; }
+.earlier::before, .earlier::after { content: ""; position: absolute; inset: 0; clip-path: var(--sheet); }
+.earlier::before { background: var(--ink); opacity: .3; transform: translateX(17px); }
+.earlier::after { background: var(--paper); transform: translateX(8px); }
+.moulding .sheet-of { position: relative; z-index: 1; clip-path: var(--sheet); }
+.moulding .drags {
+  position: absolute; z-index: 2; left: clamp(15%, var(--cut), 97%); top: -22%; width: auto; height: 96%; max-width: none; visibility: hidden; transform-origin: 50% 100%;
+  transform: translate(-62%, var(--paw, 0)) scale(calc(2 - var(--press, 1)), var(--press, 1)); filter: drop-shadow(7px 7px 0 rgb(11 11 12 / .3));
+}
+.dragged .drags { visibility: visible; }
+.photos button { position: absolute; z-index: 2; inset: -13px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
+.plaque { position: absolute; right: 22px; bottom: -8px; display: flex; background: var(--paper); border: 1.5px solid var(--ink); font: 14px/18px var(--code); }
+.plaque span { padding: 4px 10px; }
+.photos [aria-pressed="true"] .plaque span:first-child, .photos [aria-pressed="false"] .plaque span:last-child { background: var(--ink); color: var(--ivory); }
 .tag { padding: 5px 12px; background: var(--paper); border: 1.5px solid var(--ink); }
 
 /* ---- at home, at night ---- */
 .night > .wrap { padding-top: 0; }
 .night-theatre { position: relative; width: 100%; max-width: 420px; margin: -24px auto 0; aspect-ratio: 560 / 726; }
-.moon { position: absolute; left: -6%; top: 0; width: 110.7%; height: auto; margin-top: -1%; }
+.sky { position: absolute; left: -6%; top: 0; display: grid; width: 110.7%; overflow: hidden; }
+.sky img { grid-area: 1 / 1; width: 100%; height: auto; margin-top: -1%; }
 .sitting { position: absolute; left: 0; top: 22.6%; width: 100%; height: auto; }
+.lids { visibility: hidden; pointer-events: none; fill: var(--ink); }
+.lids path { fill: none; stroke: var(--ivory); stroke-width: 4.5; stroke-linecap: round; }
+.lids.closed { visibility: visible; }
 .facts { display: grid; gap: 24px; align-content: start; }
 .facts h2 { color: var(--yellow); }
 .facts div { display: grid; gap: 8px; padding: 20px 0; border-top: 1px solid var(--line-night); }
@@ -335,7 +371,7 @@ code { font: 15px/24px var(--code); white-space: nowrap; }
   .words .unofficial { margin-top: -20px; }
   .theatre { position: absolute; inset: 0; border: 0; }
   .stage { position: absolute; left: calc(50% - 720 * var(--k) + 548 * var(--k)); top: calc(-8 * var(--k)); margin: 0; width: calc(850 * var(--k)); height: calc(960 * var(--k)); }
-  .hero::before { left: calc(50% + 375 * var(--k) - 2800px); top: calc(306.5 * var(--k) - 2200px); bottom: auto; }
+  .hero::before { --sun: calc(50% + 375 * var(--k)) calc(306.5 * var(--k)); }
   .o { left: calc(88 * var(--k)); top: calc(408 * var(--k)); }
   .o picture .frame { left: calc(var(--x) * var(--u)); top: calc(var(--y) * var(--u)); width: calc(var(--w) * var(--u)); height: calc(var(--h) * var(--u)); }
   .ribbon.wide { display: block; }
@@ -364,6 +400,8 @@ code { font: 15px/24px var(--code); white-space: nowrap; }
   .photo-square { grid-column: 3 / 6; }
   .photo-cars { grid-column: 7 / 8; }
   .photos .moulding { width: calc(100% + 4px); margin: 0 -2px; aspect-ratio: 409 / 304; }
+  .photos button { inset: -20px; }
+  .plaque { right: 30px; bottom: -5px; }
   .photo-queue .moulding { aspect-ratio: 740 / 464; }
   .photo-head .moulding { aspect-ratio: 516 / 464; }
 

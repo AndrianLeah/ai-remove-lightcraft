@@ -13,7 +13,9 @@ to install.
 The page is online from the branch gh-pages, which holds what --publish builds and nothing else (GitHub Pages, "Deploy
 from a branch"): it changes only when a new build is pushed there.
 
-A picture of the page is WebP in several widths, site/img/<name>-480, -800, -1200.webp, without its EXIF data.
+A picture of the page is WebP in several widths, site/img/<name>-480, -800, -1200.webp, without its EXIF data. A photo
+of "What it likes to take" has the one before the removal too, <name>-before-480… : same crop, same development, same
+widths, number plates painted over.
 """
 import argparse
 import functools

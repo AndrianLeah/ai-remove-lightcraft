@@ -27,6 +27,53 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const mix = (a, b, t) => a.map((v, i) => lerp(v, b[i], t));
 const ease = (t) => t * t * (3 - 2 * t);
 
+/* ---- things on strings: pulled up, let down and pushed, each on its own ----
+   columns: for each thing, where it starts and ends in the drawing and where its string is, in parts of the width. */
+const hang = (img, columns) => {
+  const all = columns.map((c, i) => i ? img.cloneNode() : img), place = img.parentElement;
+  img.after(...all.slice(1));
+  const things = all.map((el, i) => {
+    ["--from", "--to", "--string"].forEach((k, n) => el.style.setProperty(k, columns[i][n] * 100 + "%"));
+    el.classList.add("hung");
+    let up = !calm.matches, want = false, busy = false, there = calm.matches, push = null;
+    const drop = (v) => {  // lower than its place, it is the string that stretches
+      el.style.setProperty("--drop", Math.min(v, 0) + "%");
+      el.style.setProperty("--stretch", 1 + Math.max(v, 0) / 100);
+    };
+    const swing = async (by) => {  // less and less, and still again within five seconds
+      const mine = push = {};
+      for (let n = 0; n < 28 && push === mine && !calm.matches; n++) {
+        el.style.setProperty("--swing", (by * Math.exp(-n / 9) * Math.sin(n * .62)).toFixed(2) + "deg");
+        await wait(2);
+      }
+      if (push === mine) el.style.removeProperty("--swing");
+    };
+    const pull = async (to) => {
+      want = to;
+      if (!there || busy) return;
+      busy = true;
+      while (up !== want) {
+        up = want;
+        if (!calm.matches) for (const v of up ? [4, -26, -21, -70] : [-60, -66, -20, 7, -3]) { drop(v); await wait(1); }
+        drop(up ? -100 : 0);
+      }
+      busy = false;
+      if (!up) swing(i % 2 ? -3 : 3);
+    };
+    if (up) drop(-100);
+    el.addEventListener("pointerenter", () => { if (!up && !busy) swing(i % 2 ? 3 : -3); });
+    return { el, pull, enter: () => { there = true; pull(want); } };
+  });
+  // let down one after the other, once there is somebody to see it
+  if (!calm.matches) new IntersectionObserver(async (seen, watch) => {
+    if (!seen.some((s) => s.isIntersecting)) return;
+    watch.disconnect();
+    await Promise.all(all.map((el) => { el.loading = "eager"; return el.decode().catch(() => {}); }));
+    for (const thing of things) { thing.enter(); await wait(4); }
+  }, { threshold: .4 }).observe(place);
+  return things;
+};
+
 /* ---- the opening ----
    Heads are [x, y, lean], in the photo's units. The numbers are those of the approved film. */
 const stage = $("#stage");
@@ -267,6 +314,8 @@ const theatre = () => {
   soften();
   rest();
   home();
+  // the sun's rays turn (site.css) while there is somebody to see them
+  new IntersectionObserver((seen) => $(".hero").classList.toggle("away", !seen.at(-1).isIntersecting)).observe($(".hero"));
   // the other poses, as soon as somebody comes near the picture
   for (const e of ["pointerenter", "focusin", "touchstart"]) {
     stage.addEventListener(e, () => { ready = ready || wake(stage); }, { once: true, passive: true });
@@ -414,6 +463,100 @@ const systems = () => {
   pick(guess());
 };
 
+/* ---- what it likes to take: a click, and the paw drags the photo as it was over the other, or away ---- */
+const photos = () => {
+  const [rope, head, car] = hang($(".hangers img"), [[0, .325, .183], [.325, .635, .479], [.635, 1, .801]]);
+  const loot = { "photo-rope": rope, "photo-head": head, "photo-cars": car };  // back in the photo, off its string
+  const OUT = -8, OVER = 104;  // where the sheet's edge is, in % of the photo: away on the left, all over
+  // how far the sheet is, how far down the paw, how pressed: a drawing each, and never smoothly
+  const DRAG = [[0, -42, 1], [0, -10, 1.06], [0, 6, .86], [.05, 0, 1], [.21, 2, .97], [.26, 0, 1], [.52, 2, .97], [.58, 0, 1], [.87, 2, .97],
+    [1, 0, 1], [1, -60, 1.05]];
+  const loads = [];
+  for (const figure of $$(".photos figure")) {
+    const frame = $(".moulding", figure), after = $("img", frame), name = figure.className;
+    frame.append($("#switch").content.cloneNode(true));
+    const sheet = $(".earlier", frame), photo = $(".sheet-of", sheet), button = $("button", frame), was = $(".plaque span", button), is = $("figcaption", figure);
+    was.id = name + "-was";
+    is.id = name + "-is";
+    button.setAttribute("aria-labelledby", `${was.id} ${is.id}`);  // "Before. A whole queue. Pompeii.", pressed or not
+    let at = OUT, over = false, want = false, busy = false, loading = null;
+    const load = () => loading = loading || (async () => {
+      photo.sizes = after.sizes;
+      photo.srcset = after.dataset.beforeSet;
+      photo.src = after.dataset.before;
+      await Promise.all([photo.decode().catch(() => {}), wake(sheet)]);
+      if (!photo.naturalWidth) loading = null;  // no network: the next click tries again
+      return photo.naturalWidth > 0;
+    })();
+    loads.push(load);
+    const cut = (v) => {
+      at = v;
+      sheet.style.setProperty("--cut", v + "%");
+      sheet.classList.toggle("out", v !== OUT);
+    };
+    const turn = async () => {
+      if (busy) return;
+      busy = true;
+      if (!await load()) button.setAttribute("aria-pressed", want = over);
+      while (over !== want) {
+        const from = at, to = want ? OVER : OUT, thing = loot[name];
+        over = want;
+        if (over && thing) thing.pull(true);
+        if (!calm.matches) {
+          sheet.classList.add("dragged");
+          for (const [far, down, press] of DRAG) {
+            cut(lerp(from, to, far));
+            sheet.classList.add("out");
+            sheet.style.setProperty("--paw", down + "%");
+            sheet.style.setProperty("--press", press);
+            frame.style.translate = press < .9 ? "0 5px" : "";  // the frame feels it
+            await wait(1);
+          }
+          sheet.classList.remove("dragged");
+        }
+        cut(to);
+        if (!over && thing) thing.pull(false);
+      }
+      busy = false;
+    };
+    button.addEventListener("click", () => {
+      want = !want;
+      button.setAttribute("aria-pressed", want);
+      turn();
+      loads.forEach((l) => l());
+    });
+    for (const e of ["pointerenter", "focus", "touchstart"]) button.addEventListener(e, load, { passive: true });
+    // a mouse over the photo: the edge of the other one shows
+    let near = false;
+    button.addEventListener("pointerenter", async (e) => {
+      near = e.pointerType === "mouse" && !calm.matches;
+      if (near && await load() && near && !busy) cut(over ? 97 : 3);
+    });
+    button.addEventListener("pointerleave", () => { near = false; if (!busy) cut(over ? OVER : OUT); });
+  }
+};
+
+/* ---- the night: the raccoon blinks now and then ---- */
+const night = () => {
+  const place = $(".night-theatre"), lids = $(".lids", place);
+  hang($(".sky img", place), [[.108, .328, .229], [0, .108, .0645], [.328, .474, .403], [.474, .7, .556], [.7, .893, .839], [.893, 1, .952]]);
+  let next = 0, seen = false;
+  const blink = async (times) => {
+    for (; times && !calm.matches; times--) {
+      lids.classList.add("closed");
+      await wait(2);
+      lids.classList.remove("closed");
+      await wait(2);
+    }
+  };
+  const later = () => {
+    clearTimeout(next);
+    if (seen) next = setTimeout(async () => { await blink(Math.random() < .3 ? 2 : 1); later(); }, 1600 + Math.random() * 3200);
+  };
+  new IntersectionObserver((s) => { seen = s.at(-1).isIntersecting; later(); }, { threshold: .4 }).observe(place);
+  $(".sitting", place).addEventListener("pointerenter", () => blink(2));
+};
+
 const paw = () => {
   const place = $(".paw-place"), big = $("#big");
   const set = (lift, press, dust) => {
@@ -440,5 +583,7 @@ const paw = () => {
 theatre();
 magnifier();
 systems();
+photos();
+night();
 paw();
 })();
