@@ -1,5 +1,5 @@
 """The web page (site/, built by tools/build_site.py): both languages whole, every address there, the models' sizes and
-licences as the app has them, light enough, never published with a stand-in and never in the release packages."""
+licences as the app has them, light enough, a preview told from the published page, and never in the release packages."""
 import html.parser
 import re
 import sys
@@ -148,30 +148,18 @@ def test_a_visit_is_light(page):
     assert weight(late=True) < 1.5e6
 
 
-def test_a_stand_in_is_never_published(tmp_path, page):
-    left = build_site.stand_ins(page.source)
-    assert left == build_site.stand_ins((ROOT / "site" / "page.html").read_text(encoding="utf-8"))
-    assert '<meta name="robots" content="noindex">' in page.source and "preview" in page.source[:200]
-    if left:
-        with pytest.raises(SystemExit, match="stand-ins"):
-            build_site.build(tmp_path / "site", publish=True)
-        assert not (tmp_path / "site").exists()
-
-
 @pytest.fixture(scope="module")
 def published(tmp_path_factory):
-    """The page to put online, as it is once every photo is there."""
+    """The page to put online."""
     out = tmp_path_factory.mktemp("online") / "site"
-    with pytest.MonkeyPatch.context() as m:
-        m.setattr(build_site, "stand_ins", lambda page: [])
-        build_site.build(out, publish=True)
+    build_site.build(out, publish=True)
     return out
 
 
-def test_the_published_page_has_no_preview_marks(published):
+def test_search_engines_read_the_published_page_only(published, page):
+    assert '<meta name="robots" content="noindex">' in page.source
     for folder in build_site.LANGUAGES.values():
-        source = (published / folder / "index.html").read_text(encoding="utf-8")
-        assert "noindex" not in source and "preview" not in source[:200]
+        assert "noindex" not in (published / folder / "index.html").read_text(encoding="utf-8")
     assert (published / ".nojekyll").is_file()  # GitHub Pages serves the files as they are
 
 

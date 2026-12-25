@@ -226,8 +226,6 @@ code { font: 15px/24px var(--code); white-space: nowrap; }
 .photos figure { display: grid; gap: 12px; justify-items: start; }
 .photos .moulding { width: 100%; aspect-ratio: 344 / 230; }
 .tag { padding: 5px 12px; background: var(--paper); border: 1.5px solid var(--ink); }
-.stand-in { display: none; }
-.preview [data-stand-in] .stand-in { display: block; position: absolute; left: 0; top: 0; padding: 6px 12px; background: #c62a1f; color: #fff; font: 600 14px/20px var(--text); }
 
 /* ---- at home, at night ---- */
 .night > .wrap { padding-top: 0; }
@@ -363,7 +361,7 @@ code { font: 15px/24px var(--code); white-space: nowrap; }
   .photo-queue { grid-column: 1 / 4; }
   .photo-head { grid-column: 5 / 8; }
   .photo-rope { grid-column: 1 / 2; }
-  .photo-cables { grid-column: 3 / 6; }
+  .photo-square { grid-column: 3 / 6; }
   .photo-cars { grid-column: 7 / 8; }
   .photos .moulding { width: calc(100% + 4px); margin: 0 -2px; aspect-ratio: 409 / 304; }
   .photo-queue .moulding { aspect-ratio: 740 / 464; }
