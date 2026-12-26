@@ -173,7 +173,6 @@ def test_search_engines_read_the_published_page_only(published, page):
     assert '<meta name="robots" content="noindex">' in page.source
     for folder in build_site.LANGUAGES.values():
         assert "noindex" not in (published / folder / "index.html").read_text(encoding="utf-8")
-    assert (published / ".nojekyll").is_file()  # GitHub Pages serves the files as they are
 
 
 def test_the_published_page_knows_its_address(published):

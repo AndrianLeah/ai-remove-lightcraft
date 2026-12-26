@@ -10,8 +10,7 @@ can keep them forever, and every address is relative: the page works in any fold
 links read (the published page's canonical and og: tags) has the whole address, ADDRESS below. Any Python 3.8+, nothing
 to install.
 
-The page is online from the branch gh-pages, which holds what --publish builds and nothing else (GitHub Pages, "Deploy
-from a branch"): it changes only when a new build is pushed there.
+The page is put online by .github/workflows/pages.yml, which builds it with --publish when a change to it reaches main.
 
 A picture of the page is WebP in several widths, site/img/<name>-480, -800, -1200.webp, without its EXIF data. A photo
 of "What it likes to take" has the one before the removal too, <name>-before-480… : same crop, same development, same
@@ -308,8 +307,6 @@ def build(out=OUT, publish=False):
     for lang, folder in LANGUAGES.items():
         (out / folder).mkdir(exist_ok=True)
         (out / folder / "index.html").write_text(render(lang, assets, publish, css, js), encoding="utf-8", newline="\n")
-    if publish:
-        (out / ".nojekyll").touch()  # GitHub Pages: the files as they are, no Jekyll
 
 
 def main():
