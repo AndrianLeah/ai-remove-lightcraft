@@ -1,0 +1,50 @@
+# The web page (site/), online at https://andrianleah.github.io/ai-remove-lightcraft/.
+# - A push to main that changes the page or its builder, or a run by hand (Actions > Web page > Run workflow, or
+#   gh workflow run pages.yml): built with tools/build_site.py --publish and put online.
+# - Pull requests that change them: the same build, kept as the run's artifact for a day; nothing goes online.
+# Its actions are pinned by commit, as in release.yml: this workflow can change what is online.
+name: Web page
+
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", "tools/build_site.py", ".github/workflows/pages.yml"]
+  pull_request:
+    paths: ["site/**", "tools/build_site.py", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - name: Build the page (tools/build_site.py)
+        run: python3 tools/build_site.py --publish
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf  # v5
+        with:
+          path: dist/site
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5

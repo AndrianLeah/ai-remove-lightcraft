@@ -506,6 +506,8 @@ Releases are built by GitHub Actions (`.github/workflows/release.yml`). Set `VER
 push a tag `v<VERSION>`: the workflow builds the four packages from the tag, checks them, writes `SHA256SUMS` and
 attaches everything to a draft release. Write its notes on GitHub, then publish it.
 
+The web page goes online by itself when a change to `site/` reaches `main` (`.github/workflows/pages.yml`).
+
 ## Licences
 
 The code and the icon are under MIT ([LICENSE.txt](LICENSE.txt)). The models are downloaded from their publishers
