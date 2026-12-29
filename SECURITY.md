@@ -2,7 +2,7 @@
 
 AI Remove runs on your computer, installs Python packages and model weights, and drives LightCraft and Chromaforge
 through their local control channels, so a flaw in it matters. What it sends over the network, and who can use those
-channels, is in the README's [Privacy and security](README.md#privacy-and-security).
+channels, is in the guide's [Privacy and security](GUIDE.md#privacy-and-security).
 
 ## Reporting a problem
 

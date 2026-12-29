@@ -31,7 +31,7 @@ PACKAGES = {"windows": "windows.zip", "macos": "macos.zip", "linux": "linux.tar.
 # every module of the app, the installer and the MCP server: one missing breaks the install that has it
 NEEDED = [p.relative_to(ROOT).as_posix() for d in ("airemove", "installer", "mcp") for p in sorted((ROOT / d).glob("*.py"))]
 NEEDED += ["airemove/locales/it.json", "installer/bootstrap.ps1", "installer/bootstrap.sh", "mcp/run_mcp.cmd",
-           "mcp/run_mcp.sh", "README.md", "LICENSE.txt", "THIRD-PARTY-NOTICES.md"]
+           "mcp/run_mcp.sh", "README.md", "GUIDE.md", "LICENSE.txt", "THIRD-PARTY-NOTICES.md"]
 INSTALL_LEFTOVERS = {"venv", "models", "work", "python", "bin", "launcher", "dist", "__pycache__"}
 LEFTOVER_FILES = {"airemove.json", "install.log", "install-status.json", "install.lock", "run-installer.cmd",
                   "desktop.ini", "Thumbs.db"}

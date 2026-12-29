@@ -42,7 +42,7 @@ def need_closed(d, yes):
         tries += 1
 
 
-COPY = ["airemove", "mcp", "installer", "assets", "README.md", "README.it.md", "AGENTS.md",
+COPY = ["airemove", "mcp", "installer", "assets", "README.md", "README.it.md", "GUIDE.md", "GUIDE.it.md", "AGENTS.md",
         "THIRD-PARTY-NOTICES.md", "LICENSE.txt"]
 
 
