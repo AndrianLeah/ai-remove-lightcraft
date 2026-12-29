@@ -76,6 +76,7 @@ Then ask: *"Install AI Remove for LightCraft and Chromaforge"*. The `install_ai_
 Resources:
 
 - `airemove://readme`
+- `airemove://guide`
 - `airemove://agents`
 - `airemove://status`
 

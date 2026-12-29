@@ -585,6 +585,7 @@ Ctrl+Shift+X (Cmd+Shift+X on Mac) on a photo. Never invent a Hugging Face token.
 # ------------------------------------------------------------------------------------------------ MCP plumbing
 def resources():
     return [{"uri": "airemove://readme", "name": "README", "mimeType": "text/markdown"},
+            {"uri": "airemove://guide", "name": "Guide: every feature, setting and option", "mimeType": "text/markdown"},
             {"uri": "airemove://agents", "name": "Instructions for AI agents", "mimeType": "text/markdown"},
             {"uri": "airemove://status", "name": "Install status", "mimeType": "application/json"}]
 
@@ -592,6 +593,8 @@ def resources():
 def read_resource(uri):
     if uri == "airemove://readme":
         return doc("README.md") or GUIDE["overview"], "text/markdown"
+    if uri == "airemove://guide":
+        return doc("GUIDE.md") or guide({}), "text/markdown"
     if uri == "airemove://agents":
         return doc("AGENTS.md") or guide({}), "text/markdown"
     if uri == "airemove://status":

@@ -24,7 +24,7 @@ Setup of the server: `mcp/README.md`.
    uv into the install folder if uv is missing. It reports whether AI Remove is installed, the GPU, and whether
    LightCraft and Chromaforge are installed, running and reachable (`apps`).
 2. **Tell the user and wait for their OK** before installing. Say:
-   - what each model is for (README, "Models");
+   - what each model is for (`GUIDE.md`, "Models");
    - the download size: PyTorch 1–9 GB depending on the GPU, plus the models;
    - the model licences (see `THIRD-PARTY-NOTICES.md`);
    - that the app's local control channel will be enabled (LightCraft's has no password; Chromaforge's wants a token

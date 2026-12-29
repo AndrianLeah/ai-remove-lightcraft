@@ -181,7 +181,7 @@ PARTS = {p.name: p for p in (
           "text_encoder/model.fp16.safetensors", "tokenizer/*", "scheduler/*"],
          check=_dai),
 )}
-# the same words as the README's model table and the window's texts (ui.py show_model_info)
+# the same words as the guide's model table (GUIDE.md) and the window's texts (ui.py show_model_info)
 MODELS = {
     "lama": Model("LaMa", N_("Quick fill on the processor, one result in seconds: small and medium objects on plain "
                              "backgrounds (wall, sky, lawn, tarmac). The window always has it."),
